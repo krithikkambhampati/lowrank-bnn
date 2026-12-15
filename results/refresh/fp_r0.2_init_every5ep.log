@@ -1,0 +1,205 @@
+Namespace(binary='none', bin_style='plus_minus_one', also_binarize=[], ratio=0.2, factorize=False, factor_shape='kernel_split', lowrank_bin='separate', weight_scale='none', block='standard', shortcut='conv', lowrank_mid='none', quant8=[], lowrank_first_block=False, stem_stride=1, width=1.0, exits=False, exit_weight=1.0, rank_scale=False, rank_l1=0.0, fit_binary_init=0, svd_refresh_every=5, svd_refresh_every_steps=0, refresh='svd_and_adam', keep_residual=False, factor_stats_every=50, recal_bn=True, init_from='runs/fp_1x.pt', teacher=None, kd_alpha=0.9, kd_temp=4.0, dataset='cifar100', epochs=200, batch_size=128, optimizer='sgd', lr=0.1, weight_decay=0.0005, label_smoothing=0.0, amp=True, seed=0, name='fp_r0.2_init_every5ep', results='runs/results.jsonl', save='runs/fp_r0.2_init_every5ep.pt', data_dir='/home/srijam/krithik/FLBNN_FedHM/data/cifar100')
+params: 1,862,052 | multiply-adds 154.4 M | OPs 154.39 M | bit-operations 158.094 G | size 7.45 MB
+initialized from runs/fp_1x.pt
+epoch   1 | lr 0.09999 | loss 3.286 | train 19.40 | test 19.84 | best 19.84 | 99s | orth U 0.097 V 0.099 bal 0.240
+epoch   2 | lr 0.09998 | loss 2.518 | train 33.26 | test 24.24 | best 24.24 | 38s | orth U 0.124 V 0.125 bal 0.225
+epoch   3 | lr 0.09994 | loss 2.219 | train 39.61 | test 37.72 | best 37.72 | 39s | orth U 0.145 V 0.145 bal 0.218
+epoch   4 | lr 0.09990 | loss 2.055 | train 43.72 | test 39.88 | best 39.88 | 38s | orth U 0.159 V 0.160 bal 0.213
+epoch   5 | lr 0.09985 | loss 1.955 | train 46.43 | test 48.52 | best 48.52 | 67s | orth U 0.171 V 0.172 bal 0.211 | 1 refresh(es): flipped 0.500 kept 1.000
+epoch   6 | lr 0.09978 | loss 1.886 | train 47.96 | test 42.53 | best 48.52 | 40s | orth U 0.035 V 0.035 bal 0.124
+epoch   7 | lr 0.09970 | loss 1.816 | train 49.47 | test 47.45 | best 48.52 | 37s | orth U 0.051 V 0.051 bal 0.169
+epoch   8 | lr 0.09961 | loss 1.767 | train 50.61 | test 43.78 | best 48.52 | 38s | orth U 0.068 V 0.066 bal 0.188
+epoch   9 | lr 0.09950 | loss 1.732 | train 51.49 | test 43.83 | best 48.52 | 41s | orth U 0.083 V 0.082 bal 0.195
+epoch  10 | lr 0.09938 | loss 1.692 | train 52.46 | test 52.34 | best 52.34 | 66s | orth U 0.097 V 0.097 bal 0.199 | 1 refresh(es): flipped 0.497 kept 1.000
+epoch  11 | lr 0.09926 | loss 1.669 | train 53.38 | test 49.74 | best 52.34 | 38s | orth U 0.036 V 0.036 bal 0.117
+epoch  12 | lr 0.09911 | loss 1.642 | train 53.76 | test 46.26 | best 52.34 | 41s | orth U 0.050 V 0.050 bal 0.163
+epoch  13 | lr 0.09896 | loss 1.616 | train 54.63 | test 47.71 | best 52.34 | 37s | orth U 0.063 V 0.062 bal 0.185
+epoch  14 | lr 0.09880 | loss 1.584 | train 55.05 | test 48.02 | best 52.34 | 42s | orth U 0.074 V 0.072 bal 0.194
+epoch  15 | lr 0.09862 | loss 1.571 | train 55.74 | test 54.62 | best 54.62 | 67s | orth U 0.086 V 0.084 bal 0.199 | 1 refresh(es): flipped 0.471 kept 1.000
+epoch  16 | lr 0.09843 | loss 1.576 | train 55.46 | test 49.19 | best 54.62 | 43s | orth U 0.037 V 0.037 bal 0.116
+epoch  17 | lr 0.09823 | loss 1.544 | train 56.39 | test 47.90 | best 54.62 | 34s | orth U 0.050 V 0.051 bal 0.160
+epoch  18 | lr 0.09801 | loss 1.538 | train 56.28 | test 49.37 | best 54.62 | 38s | orth U 0.063 V 0.062 bal 0.181
+epoch  19 | lr 0.09779 | loss 1.516 | train 57.10 | test 51.82 | best 54.62 | 35s | orth U 0.074 V 0.072 bal 0.190
+epoch  20 | lr 0.09755 | loss 1.510 | train 57.23 | test 55.45 | best 55.45 | 72s | orth U 0.086 V 0.082 bal 0.197 | 1 refresh(es): flipped 0.497 kept 1.000
+epoch  21 | lr 0.09730 | loss 1.499 | train 57.54 | test 47.60 | best 55.45 | 36s | orth U 0.036 V 0.036 bal 0.111
+epoch  22 | lr 0.09704 | loss 1.488 | train 57.77 | test 51.16 | best 55.45 | 41s | orth U 0.050 V 0.051 bal 0.157
+epoch  23 | lr 0.09677 | loss 1.478 | train 58.07 | test 49.56 | best 55.45 | 34s | orth U 0.061 V 0.062 bal 0.177
+epoch  24 | lr 0.09649 | loss 1.466 | train 58.32 | test 53.44 | best 55.45 | 38s | orth U 0.073 V 0.071 bal 0.189
+epoch  25 | lr 0.09619 | loss 1.452 | train 58.57 | test 57.27 | best 57.27 | 69s | orth U 0.082 V 0.081 bal 0.194 | 1 refresh(es): flipped 0.505 kept 1.000
+epoch  26 | lr 0.09589 | loss 1.460 | train 58.70 | test 51.12 | best 57.27 | 38s | orth U 0.037 V 0.037 bal 0.110
+epoch  27 | lr 0.09557 | loss 1.448 | train 58.72 | test 54.22 | best 57.27 | 34s | orth U 0.050 V 0.050 bal 0.156
+epoch  28 | lr 0.09524 | loss 1.427 | train 59.26 | test 49.68 | best 57.27 | 40s | orth U 0.058 V 0.060 bal 0.176
+epoch  29 | lr 0.09490 | loss 1.425 | train 59.20 | test 53.48 | best 57.27 | 38s | orth U 0.068 V 0.069 bal 0.188
+epoch  30 | lr 0.09455 | loss 1.417 | train 59.64 | test 57.35 | best 57.35 | 70s | orth U 0.076 V 0.076 bal 0.192 | 1 refresh(es): flipped 0.488 kept 0.990
+epoch  31 | lr 0.09419 | loss 1.424 | train 59.28 | test 53.19 | best 57.35 | 39s | orth U 0.035 V 0.036 bal 0.110
+epoch  32 | lr 0.09382 | loss 1.407 | train 59.91 | test 50.69 | best 57.35 | 38s | orth U 0.049 V 0.050 bal 0.154
+epoch  33 | lr 0.09343 | loss 1.402 | train 59.97 | test 51.29 | best 57.35 | 38s | orth U 0.058 V 0.059 bal 0.176
+epoch  34 | lr 0.09304 | loss 1.395 | train 60.16 | test 54.27 | best 57.35 | 38s | orth U 0.067 V 0.068 bal 0.187
+epoch  35 | lr 0.09263 | loss 1.381 | train 60.64 | test 59.29 | best 59.29 | 67s | orth U 0.074 V 0.075 bal 0.192 | 1 refresh(es): flipped 0.491 kept 0.967
+epoch  36 | lr 0.09222 | loss 1.390 | train 60.11 | test 56.14 | best 59.29 | 38s | orth U 0.037 V 0.037 bal 0.107
+epoch  37 | lr 0.09179 | loss 1.383 | train 60.55 | test 52.40 | best 59.29 | 40s | orth U 0.048 V 0.048 bal 0.152
+epoch  38 | lr 0.09135 | loss 1.370 | train 60.76 | test 53.52 | best 59.29 | 40s | orth U 0.057 V 0.058 bal 0.172
+epoch  39 | lr 0.09091 | loss 1.366 | train 60.76 | test 55.32 | best 59.29 | 37s | orth U 0.063 V 0.064 bal 0.185
+epoch  40 | lr 0.09045 | loss 1.359 | train 61.29 | test 59.82 | best 59.82 | 67s | orth U 0.071 V 0.072 bal 0.191 | 1 refresh(es): flipped 0.486 kept 0.956
+epoch  41 | lr 0.08998 | loss 1.353 | train 61.28 | test 54.43 | best 59.82 | 35s | orth U 0.035 V 0.035 bal 0.103
+epoch  42 | lr 0.08951 | loss 1.353 | train 61.13 | test 49.88 | best 59.82 | 37s | orth U 0.046 V 0.046 bal 0.149
+epoch  43 | lr 0.08902 | loss 1.346 | train 61.33 | test 52.40 | best 59.82 | 42s | orth U 0.056 V 0.057 bal 0.172
+epoch  44 | lr 0.08853 | loss 1.343 | train 61.77 | test 53.49 | best 59.82 | 38s | orth U 0.063 V 0.064 bal 0.184
+epoch  45 | lr 0.08802 | loss 1.327 | train 61.82 | test 60.19 | best 60.19 | 60s | orth U 0.071 V 0.072 bal 0.190 | 1 refresh(es): flipped 0.479 kept 0.941
+epoch  46 | lr 0.08751 | loss 1.335 | train 61.61 | test 54.47 | best 60.19 | 37s | orth U 0.035 V 0.036 bal 0.102
+epoch  47 | lr 0.08698 | loss 1.329 | train 61.88 | test 51.79 | best 60.19 | 38s | orth U 0.045 V 0.047 bal 0.147
+epoch  48 | lr 0.08645 | loss 1.317 | train 61.93 | test 52.37 | best 60.19 | 35s | orth U 0.053 V 0.055 bal 0.171
+epoch  49 | lr 0.08591 | loss 1.315 | train 62.17 | test 55.99 | best 60.19 | 36s | orth U 0.059 V 0.062 bal 0.183
+epoch  50 | lr 0.08536 | loss 1.307 | train 62.38 | test 59.60 | best 60.19 | 64s | orth U 0.066 V 0.069 bal 0.191 | 1 refresh(es): flipped 0.493 kept 0.924
+epoch  51 | lr 0.08480 | loss 1.310 | train 62.38 | test 54.32 | best 60.19 | 41s | orth U 0.035 V 0.034 bal 0.101
+epoch  52 | lr 0.08423 | loss 1.304 | train 62.48 | test 55.44 | best 60.19 | 38s | orth U 0.046 V 0.045 bal 0.147
+epoch  53 | lr 0.08365 | loss 1.286 | train 63.22 | test 50.34 | best 60.19 | 39s | orth U 0.054 V 0.054 bal 0.169
+epoch  54 | lr 0.08307 | loss 1.288 | train 62.68 | test 52.64 | best 60.19 | 35s | orth U 0.060 V 0.060 bal 0.181
+epoch  55 | lr 0.08247 | loss 1.288 | train 63.00 | test 60.72 | best 60.72 | 70s | orth U 0.067 V 0.066 bal 0.188 | 1 refresh(es): flipped 0.516 kept 0.911
+epoch  56 | lr 0.08187 | loss 1.288 | train 63.15 | test 55.45 | best 60.72 | 36s | orth U 0.032 V 0.033 bal 0.096
+epoch  57 | lr 0.08126 | loss 1.279 | train 62.95 | test 55.64 | best 60.72 | 41s | orth U 0.043 V 0.044 bal 0.142
+epoch  58 | lr 0.08065 | loss 1.263 | train 63.53 | test 56.91 | best 60.72 | 33s | orth U 0.051 V 0.052 bal 0.166
+epoch  59 | lr 0.08002 | loss 1.258 | train 63.73 | test 54.79 | best 60.72 | 39s | orth U 0.057 V 0.059 bal 0.179
+epoch  60 | lr 0.07939 | loss 1.259 | train 63.74 | test 61.01 | best 61.01 | 69s | orth U 0.063 V 0.064 bal 0.187 | 1 refresh(es): flipped 0.470 kept 0.895
+epoch  61 | lr 0.07875 | loss 1.257 | train 63.44 | test 56.49 | best 61.01 | 38s | orth U 0.032 V 0.032 bal 0.096
+epoch  62 | lr 0.07810 | loss 1.248 | train 63.79 | test 53.74 | best 61.01 | 34s | orth U 0.043 V 0.043 bal 0.140
+epoch  63 | lr 0.07745 | loss 1.237 | train 64.06 | test 56.20 | best 61.01 | 39s | orth U 0.050 V 0.050 bal 0.164
+epoch  64 | lr 0.07679 | loss 1.236 | train 64.26 | test 55.09 | best 61.01 | 36s | orth U 0.057 V 0.056 bal 0.178
+epoch  65 | lr 0.07612 | loss 1.229 | train 64.43 | test 62.23 | best 62.23 | 66s | orth U 0.062 V 0.062 bal 0.187 | 1 refresh(es): flipped 0.527 kept 0.891
+epoch  66 | lr 0.07545 | loss 1.231 | train 64.38 | test 56.51 | best 62.23 | 34s | orth U 0.032 V 0.033 bal 0.093
+epoch  67 | lr 0.07477 | loss 1.230 | train 64.49 | test 57.40 | best 62.23 | 31s | orth U 0.042 V 0.043 bal 0.137
+epoch  68 | lr 0.07409 | loss 1.213 | train 64.96 | test 54.76 | best 62.23 | 36s | orth U 0.051 V 0.051 bal 0.162
+epoch  69 | lr 0.07340 | loss 1.202 | train 65.16 | test 53.92 | best 62.23 | 35s | orth U 0.056 V 0.057 bal 0.175
+epoch  70 | lr 0.07270 | loss 1.205 | train 65.05 | test 61.60 | best 62.23 | 59s | orth U 0.062 V 0.064 bal 0.185 | 1 refresh(es): flipped 0.514 kept 0.888
+epoch  71 | lr 0.07200 | loss 1.203 | train 64.91 | test 52.93 | best 62.23 | 32s | orth U 0.032 V 0.032 bal 0.089
+epoch  72 | lr 0.07129 | loss 1.188 | train 65.40 | test 55.09 | best 62.23 | 32s | orth U 0.041 V 0.042 bal 0.134
+epoch  73 | lr 0.07058 | loss 1.173 | train 65.83 | test 55.73 | best 62.23 | 37s | orth U 0.047 V 0.049 bal 0.158
+epoch  74 | lr 0.06986 | loss 1.183 | train 65.87 | test 57.68 | best 62.23 | 36s | orth U 0.053 V 0.054 bal 0.173
+epoch  75 | lr 0.06913 | loss 1.168 | train 66.02 | test 61.25 | best 62.23 | 57s | orth U 0.059 V 0.059 bal 0.183 | 1 refresh(es): flipped 0.515 kept 0.886
+epoch  76 | lr 0.06841 | loss 1.181 | train 65.69 | test 57.50 | best 62.23 | 35s | orth U 0.029 V 0.031 bal 0.086
+epoch  77 | lr 0.06767 | loss 1.154 | train 66.43 | test 57.58 | best 62.23 | 39s | orth U 0.038 V 0.041 bal 0.131
+epoch  78 | lr 0.06694 | loss 1.151 | train 66.27 | test 58.13 | best 62.23 | 33s | orth U 0.046 V 0.049 bal 0.158
+epoch  79 | lr 0.06620 | loss 1.149 | train 66.54 | test 57.58 | best 62.23 | 55s | orth U 0.052 V 0.055 bal 0.172
+epoch  80 | lr 0.06545 | loss 1.139 | train 66.67 | test 62.43 | best 62.43 | 71s | orth U 0.059 V 0.061 bal 0.181 | 1 refresh(es): flipped 0.511 kept 0.880
+epoch  81 | lr 0.06470 | loss 1.141 | train 66.63 | test 52.61 | best 62.43 | 41s | orth U 0.030 V 0.030 bal 0.084
+epoch  82 | lr 0.06395 | loss 1.136 | train 66.78 | test 55.67 | best 62.43 | 53s | orth U 0.038 V 0.038 bal 0.129
+epoch  83 | lr 0.06319 | loss 1.121 | train 67.23 | test 57.19 | best 62.43 | 45s | orth U 0.044 V 0.046 bal 0.153
+epoch  84 | lr 0.06243 | loss 1.109 | train 67.37 | test 57.54 | best 62.43 | 38s | orth U 0.051 V 0.053 bal 0.168
+epoch  85 | lr 0.06167 | loss 1.109 | train 67.59 | test 62.40 | best 62.43 | 80s | orth U 0.057 V 0.059 bal 0.178 | 1 refresh(es): flipped 0.494 kept 0.878
+epoch  86 | lr 0.06091 | loss 1.125 | train 66.99 | test 57.20 | best 62.43 | 45s | orth U 0.029 V 0.030 bal 0.081
+epoch  87 | lr 0.06014 | loss 1.095 | train 67.94 | test 60.09 | best 62.43 | 46s | orth U 0.038 V 0.039 bal 0.123
+epoch  88 | lr 0.05937 | loss 1.087 | train 68.21 | test 57.26 | best 62.43 | 42s | orth U 0.044 V 0.044 bal 0.149
+epoch  89 | lr 0.05860 | loss 1.082 | train 68.24 | test 58.84 | best 62.43 | 45s | orth U 0.049 V 0.050 bal 0.165
+epoch  90 | lr 0.05782 | loss 1.076 | train 68.31 | test 64.18 | best 64.18 | 69s | orth U 0.055 V 0.056 bal 0.176 | 1 refresh(es): flipped 0.533 kept 0.873
+epoch  91 | lr 0.05705 | loss 1.079 | train 68.25 | test 58.95 | best 64.18 | 40s | orth U 0.027 V 0.028 bal 0.076
+epoch  92 | lr 0.05627 | loss 1.067 | train 68.35 | test 60.56 | best 64.18 | 46s | orth U 0.037 V 0.039 bal 0.119
+epoch  93 | lr 0.05549 | loss 1.055 | train 68.82 | test 59.64 | best 64.18 | 49s | orth U 0.043 V 0.045 bal 0.145
+epoch  94 | lr 0.05471 | loss 1.046 | train 69.23 | test 62.05 | best 64.18 | 45s | orth U 0.048 V 0.049 bal 0.163
+epoch  95 | lr 0.05392 | loss 1.036 | train 69.63 | test 64.05 | best 64.18 | 66s | orth U 0.052 V 0.055 bal 0.174 | 1 refresh(es): flipped 0.493 kept 0.872
+epoch  96 | lr 0.05314 | loss 1.046 | train 69.13 | test 60.02 | best 64.18 | 49s | orth U 0.026 V 0.027 bal 0.072
+epoch  97 | lr 0.05236 | loss 1.027 | train 69.76 | test 59.92 | best 64.18 | 38s | orth U 0.035 V 0.034 bal 0.114
+epoch  98 | lr 0.05157 | loss 1.007 | train 70.07 | test 58.84 | best 64.18 | 41s | orth U 0.039 V 0.040 bal 0.141
+epoch  99 | lr 0.05079 | loss 1.008 | train 70.27 | test 61.72 | best 64.18 | 34s | orth U 0.045 V 0.045 bal 0.158
+epoch 100 | lr 0.05000 | loss 0.998 | train 70.39 | test 64.85 | best 64.85 | 64s | orth U 0.050 V 0.050 bal 0.170 | 1 refresh(es): flipped 0.521 kept 0.875
+epoch 101 | lr 0.04921 | loss 1.001 | train 70.46 | test 58.90 | best 64.85 | 38s | orth U 0.025 V 0.025 bal 0.067
+epoch 102 | lr 0.04843 | loss 0.992 | train 70.60 | test 62.64 | best 64.85 | 38s | orth U 0.032 V 0.033 bal 0.108
+epoch 103 | lr 0.04764 | loss 0.976 | train 71.15 | test 60.14 | best 64.85 | 43s | orth U 0.037 V 0.038 bal 0.135
+epoch 104 | lr 0.04686 | loss 0.964 | train 71.25 | test 62.01 | best 64.85 | 39s | orth U 0.042 V 0.043 bal 0.153
+epoch 105 | lr 0.04608 | loss 0.953 | train 71.45 | test 65.84 | best 65.84 | 71s | orth U 0.045 V 0.047 bal 0.166 | 1 refresh(es): flipped 0.499 kept 0.877
+epoch 106 | lr 0.04529 | loss 0.955 | train 71.47 | test 58.97 | best 65.84 | 40s | orth U 0.025 V 0.026 bal 0.064
+epoch 107 | lr 0.04451 | loss 0.951 | train 71.78 | test 61.70 | best 65.84 | 38s | orth U 0.031 V 0.032 bal 0.105
+epoch 108 | lr 0.04373 | loss 0.932 | train 72.23 | test 59.30 | best 65.84 | 37s | orth U 0.036 V 0.037 bal 0.130
+epoch 109 | lr 0.04295 | loss 0.928 | train 72.31 | test 63.07 | best 65.84 | 39s | orth U 0.040 V 0.042 bal 0.149
+epoch 110 | lr 0.04218 | loss 0.905 | train 73.00 | test 65.70 | best 65.84 | 67s | orth U 0.044 V 0.045 bal 0.162 | 1 refresh(es): flipped 0.499 kept 0.886
+epoch 111 | lr 0.04140 | loss 0.906 | train 72.97 | test 63.58 | best 65.84 | 36s | orth U 0.023 V 0.023 bal 0.058
+epoch 112 | lr 0.04063 | loss 0.907 | train 72.63 | test 61.51 | best 65.84 | 35s | orth U 0.029 V 0.030 bal 0.096
+epoch 113 | lr 0.03986 | loss 0.891 | train 73.14 | test 59.89 | best 65.84 | 41s | orth U 0.034 V 0.035 bal 0.123
+epoch 114 | lr 0.03909 | loss 0.874 | train 73.75 | test 62.92 | best 65.84 | 33s | orth U 0.038 V 0.040 bal 0.142
+epoch 115 | lr 0.03833 | loss 0.869 | train 73.87 | test 66.43 | best 66.43 | 70s | orth U 0.041 V 0.043 bal 0.156 | 1 refresh(es): flipped 0.473 kept 0.892
+epoch 116 | lr 0.03757 | loss 0.872 | train 73.81 | test 64.07 | best 66.43 | 40s | orth U 0.021 V 0.022 bal 0.054
+epoch 117 | lr 0.03681 | loss 0.861 | train 74.06 | test 62.90 | best 66.43 | 36s | orth U 0.027 V 0.028 bal 0.090
+epoch 118 | lr 0.03605 | loss 0.838 | train 74.64 | test 63.15 | best 66.43 | 34s | orth U 0.031 V 0.032 bal 0.116
+epoch 119 | lr 0.03530 | loss 0.834 | train 74.85 | test 59.86 | best 66.43 | 40s | orth U 0.035 V 0.036 bal 0.135
+epoch 120 | lr 0.03455 | loss 0.820 | train 75.24 | test 67.30 | best 67.30 | 63s | orth U 0.039 V 0.040 bal 0.149 | 1 refresh(es): flipped 0.468 kept 0.896
+epoch 121 | lr 0.03380 | loss 0.817 | train 75.40 | test 63.14 | best 67.30 | 39s | orth U 0.021 V 0.020 bal 0.049
+epoch 122 | lr 0.03306 | loss 0.805 | train 75.75 | test 63.85 | best 67.30 | 40s | orth U 0.026 V 0.027 bal 0.084
+epoch 123 | lr 0.03233 | loss 0.792 | train 76.07 | test 63.59 | best 67.30 | 39s | orth U 0.032 V 0.032 bal 0.109
+epoch 124 | lr 0.03159 | loss 0.774 | train 76.65 | test 64.44 | best 67.30 | 36s | orth U 0.034 V 0.035 bal 0.128
+epoch 125 | lr 0.03087 | loss 0.766 | train 76.71 | test 67.07 | best 67.30 | 65s | orth U 0.037 V 0.038 bal 0.143 | 1 refresh(es): flipped 0.508 kept 0.904
+epoch 126 | lr 0.03014 | loss 0.767 | train 76.67 | test 64.44 | best 67.30 | 35s | orth U 0.019 V 0.019 bal 0.044
+epoch 127 | lr 0.02942 | loss 0.749 | train 77.22 | test 63.92 | best 67.30 | 37s | orth U 0.024 V 0.024 bal 0.077
+epoch 128 | lr 0.02871 | loss 0.731 | train 77.75 | test 65.69 | best 67.30 | 36s | orth U 0.027 V 0.028 bal 0.100
+epoch 129 | lr 0.02800 | loss 0.719 | train 78.12 | test 64.22 | best 67.30 | 38s | orth U 0.031 V 0.031 bal 0.119
+epoch 130 | lr 0.02730 | loss 0.707 | train 78.41 | test 68.34 | best 68.34 | 67s | orth U 0.034 V 0.034 bal 0.134 | 1 refresh(es): flipped 0.527 kept 0.910
+epoch 131 | lr 0.02660 | loss 0.707 | train 78.37 | test 64.61 | best 68.34 | 38s | orth U 0.018 V 0.018 bal 0.040
+epoch 132 | lr 0.02591 | loss 0.687 | train 78.88 | test 65.39 | best 68.34 | 38s | orth U 0.023 V 0.024 bal 0.069
+epoch 133 | lr 0.02523 | loss 0.677 | train 79.21 | test 67.33 | best 68.34 | 36s | orth U 0.026 V 0.027 bal 0.092
+epoch 134 | lr 0.02455 | loss 0.665 | train 79.57 | test 65.70 | best 68.34 | 38s | orth U 0.030 V 0.030 bal 0.110
+epoch 135 | lr 0.02388 | loss 0.644 | train 80.12 | test 69.44 | best 69.44 | 69s | orth U 0.032 V 0.033 bal 0.125 | 1 refresh(es): flipped 0.489 kept 0.919
+epoch 136 | lr 0.02321 | loss 0.640 | train 80.32 | test 66.55 | best 69.44 | 50s | orth U 0.017 V 0.017 bal 0.034
+epoch 137 | lr 0.02255 | loss 0.625 | train 80.61 | test 63.99 | best 69.44 | 32s | orth U 0.021 V 0.022 bal 0.061
+epoch 138 | lr 0.02190 | loss 0.614 | train 81.02 | test 66.63 | best 69.44 | 36s | orth U 0.024 V 0.024 bal 0.082
+epoch 139 | lr 0.02125 | loss 0.602 | train 81.46 | test 66.55 | best 69.44 | 39s | orth U 0.027 V 0.027 bal 0.100
+epoch 140 | lr 0.02061 | loss 0.576 | train 82.26 | test 69.12 | best 69.44 | 70s | orth U 0.029 V 0.030 bal 0.114 | 1 refresh(es): flipped 0.484 kept 0.919
+epoch 141 | lr 0.01998 | loss 0.579 | train 82.14 | test 64.97 | best 69.44 | 32s | orth U 0.015 V 0.015 bal 0.030
+epoch 142 | lr 0.01935 | loss 0.569 | train 82.40 | test 66.85 | best 69.44 | 43s | orth U 0.019 V 0.019 bal 0.053
+epoch 143 | lr 0.01874 | loss 0.550 | train 82.94 | test 67.73 | best 69.44 | 39s | orth U 0.022 V 0.023 bal 0.072
+epoch 144 | lr 0.01813 | loss 0.535 | train 83.54 | test 67.38 | best 69.44 | 33s | orth U 0.025 V 0.025 bal 0.088
+epoch 145 | lr 0.01753 | loss 0.506 | train 84.33 | test 69.27 | best 69.44 | 70s | orth U 0.027 V 0.027 bal 0.101 | 1 refresh(es): flipped 0.471 kept 0.927
+epoch 146 | lr 0.01693 | loss 0.507 | train 84.20 | test 67.80 | best 69.44 | 39s | orth U 0.014 V 0.014 bal 0.024
+epoch 147 | lr 0.01635 | loss 0.496 | train 84.43 | test 67.28 | best 69.44 | 37s | orth U 0.018 V 0.018 bal 0.044
+epoch 148 | lr 0.01577 | loss 0.473 | train 85.23 | test 68.80 | best 69.44 | 41s | orth U 0.021 V 0.020 bal 0.061
+epoch 149 | lr 0.01520 | loss 0.453 | train 85.77 | test 68.82 | best 69.44 | 37s | orth U 0.023 V 0.023 bal 0.074
+epoch 150 | lr 0.01464 | loss 0.442 | train 86.08 | test 70.55 | best 70.55 | 62s | orth U 0.025 V 0.025 bal 0.087 | 1 refresh(es): flipped 0.521 kept 0.938
+epoch 151 | lr 0.01409 | loss 0.433 | train 86.50 | test 67.55 | best 70.55 | 39s | orth U 0.013 V 0.012 bal 0.019
+epoch 152 | lr 0.01355 | loss 0.419 | train 86.91 | test 68.13 | best 70.55 | 35s | orth U 0.016 V 0.016 bal 0.036
+epoch 153 | lr 0.01302 | loss 0.398 | train 87.59 | test 67.02 | best 70.55 | 42s | orth U 0.018 V 0.019 bal 0.050
+epoch 154 | lr 0.01249 | loss 0.381 | train 88.13 | test 69.08 | best 70.55 | 36s | orth U 0.020 V 0.020 bal 0.062
+epoch 155 | lr 0.01198 | loss 0.361 | train 88.84 | test 70.77 | best 70.77 | 69s | orth U 0.022 V 0.022 bal 0.072 | 1 refresh(es): flipped 0.481 kept 0.941
+epoch 156 | lr 0.01147 | loss 0.344 | train 89.39 | test 70.41 | best 70.77 | 37s | orth U 0.011 V 0.011 bal 0.014
+epoch 157 | lr 0.01098 | loss 0.336 | train 89.60 | test 68.86 | best 70.77 | 33s | orth U 0.014 V 0.014 bal 0.026
+epoch 158 | lr 0.01049 | loss 0.316 | train 90.28 | test 70.11 | best 70.77 | 35s | orth U 0.016 V 0.016 bal 0.037
+epoch 159 | lr 0.01002 | loss 0.296 | train 90.70 | test 70.01 | best 70.77 | 44s | orth U 0.017 V 0.017 bal 0.046
+epoch 160 | lr 0.00955 | loss 0.278 | train 91.53 | test 71.01 | best 71.01 | 59s | orth U 0.018 V 0.018 bal 0.054 | 1 refresh(es): flipped 0.484 kept 0.949
+epoch 161 | lr 0.00909 | loss 0.260 | train 92.18 | test 70.76 | best 71.01 | 36s | orth U 0.009 V 0.009 bal 0.009
+epoch 162 | lr 0.00865 | loss 0.249 | train 92.51 | test 70.29 | best 71.01 | 31s | orth U 0.011 V 0.011 bal 0.018
+epoch 163 | lr 0.00821 | loss 0.236 | train 92.92 | test 70.77 | best 71.01 | 39s | orth U 0.013 V 0.013 bal 0.025
+epoch 164 | lr 0.00778 | loss 0.215 | train 93.60 | test 70.78 | best 71.01 | 41s | orth U 0.014 V 0.014 bal 0.031
+epoch 165 | lr 0.00737 | loss 0.199 | train 94.11 | test 72.02 | best 72.02 | 66s | orth U 0.015 V 0.015 bal 0.037 | 1 refresh(es): flipped 0.491 kept 0.955
+epoch 166 | lr 0.00696 | loss 0.184 | train 94.78 | test 71.49 | best 72.02 | 37s | orth U 0.007 V 0.007 bal 0.005
+epoch 167 | lr 0.00657 | loss 0.165 | train 95.49 | test 71.74 | best 72.02 | 38s | orth U 0.009 V 0.009 bal 0.010
+epoch 168 | lr 0.00618 | loss 0.150 | train 96.01 | test 72.09 | best 72.09 | 34s | orth U 0.010 V 0.010 bal 0.014
+epoch 169 | lr 0.00581 | loss 0.140 | train 96.21 | test 72.06 | best 72.09 | 40s | orth U 0.010 V 0.010 bal 0.017
+epoch 170 | lr 0.00545 | loss 0.124 | train 96.91 | test 72.47 | best 72.47 | 68s | orth U 0.011 V 0.011 bal 0.020 | 1 refresh(es): flipped 0.459 kept 0.960
+epoch 171 | lr 0.00510 | loss 0.115 | train 97.12 | test 72.42 | best 72.47 | 42s | orth U 0.005 V 0.005 bal 0.002
+epoch 172 | lr 0.00476 | loss 0.104 | train 97.56 | test 72.69 | best 72.69 | 29s | orth U 0.006 V 0.006 bal 0.004
+epoch 173 | lr 0.00443 | loss 0.098 | train 97.73 | test 73.19 | best 73.19 | 38s | orth U 0.007 V 0.007 bal 0.006
+epoch 174 | lr 0.00411 | loss 0.089 | train 97.99 | test 73.39 | best 73.39 | 32s | orth U 0.007 V 0.007 bal 0.008
+epoch 175 | lr 0.00381 | loss 0.078 | train 98.37 | test 73.33 | best 73.39 | 55s | orth U 0.008 V 0.008 bal 0.009 | 1 refresh(es): flipped 0.511 kept 0.960
+epoch 176 | lr 0.00351 | loss 0.072 | train 98.64 | test 73.47 | best 73.47 | 34s | orth U 0.003 V 0.003 bal 0.001
+epoch 177 | lr 0.00323 | loss 0.067 | train 98.81 | test 73.71 | best 73.71 | 38s | orth U 0.004 V 0.004 bal 0.002
+epoch 178 | lr 0.00296 | loss 0.058 | train 99.04 | test 73.82 | best 73.82 | 28s | orth U 0.004 V 0.004 bal 0.002
+epoch 179 | lr 0.00270 | loss 0.053 | train 99.21 | test 73.83 | best 73.83 | 34s | orth U 0.005 V 0.005 bal 0.002
+epoch 180 | lr 0.00245 | loss 0.049 | train 99.30 | test 73.91 | best 73.91 | 56s | orth U 0.005 V 0.005 bal 0.003 | 1 refresh(es): flipped 0.522 kept 0.965
+epoch 181 | lr 0.00221 | loss 0.047 | train 99.40 | test 73.96 | best 73.96 | 31s | orth U 0.002 V 0.002 bal 0.000
+epoch 182 | lr 0.00199 | loss 0.044 | train 99.47 | test 74.50 | best 74.50 | 27s | orth U 0.002 V 0.002 bal 0.000
+epoch 183 | lr 0.00177 | loss 0.042 | train 99.45 | test 74.12 | best 74.50 | 24s | orth U 0.002 V 0.002 bal 0.001
+epoch 184 | lr 0.00157 | loss 0.040 | train 99.51 | test 74.67 | best 74.67 | 28s | orth U 0.003 V 0.003 bal 0.001
+epoch 185 | lr 0.00138 | loss 0.038 | train 99.61 | test 74.37 | best 74.67 | 41s | orth U 0.003 V 0.003 bal 0.001 | 1 refresh(es): flipped 0.520 kept 0.969
+epoch 186 | lr 0.00120 | loss 0.037 | train 99.62 | test 74.55 | best 74.67 | 27s | orth U 0.001 V 0.001 bal 0.000
+epoch 187 | lr 0.00104 | loss 0.035 | train 99.63 | test 74.24 | best 74.67 | 28s | orth U 0.001 V 0.001 bal 0.000
+epoch 188 | lr 0.00089 | loss 0.034 | train 99.68 | test 74.44 | best 74.67 | 28s | orth U 0.001 V 0.001 bal 0.000
+epoch 189 | lr 0.00074 | loss 0.033 | train 99.69 | test 74.39 | best 74.67 | 29s | orth U 0.001 V 0.001 bal 0.000
+epoch 190 | lr 0.00062 | loss 0.033 | train 99.70 | test 74.35 | best 74.67 | 55s | orth U 0.001 V 0.001 bal 0.000 | 1 refresh(es): flipped 0.504 kept 0.971
+epoch 191 | lr 0.00050 | loss 0.032 | train 99.73 | test 74.35 | best 74.67 | 33s | orth U 0.000 V 0.000 bal 0.000
+epoch 192 | lr 0.00039 | loss 0.031 | train 99.76 | test 74.26 | best 74.67 | 33s | orth U 0.001 V 0.001 bal 0.000
+epoch 193 | lr 0.00030 | loss 0.030 | train 99.77 | test 74.37 | best 74.67 | 35s | orth U 0.001 V 0.001 bal 0.000
+epoch 194 | lr 0.00022 | loss 0.030 | train 99.79 | test 74.35 | best 74.67 | 41s | orth U 0.001 V 0.001 bal 0.000
+epoch 195 | lr 0.00015 | loss 0.029 | train 99.79 | test 74.34 | best 74.67 | 66s | orth U 0.001 V 0.001 bal 0.000 | 1 refresh(es): flipped 0.474 kept 0.971
+epoch 196 | lr 0.00010 | loss 0.029 | train 99.77 | test 74.64 | best 74.67 | 38s | orth U 0.000 V 0.000 bal 0.000
+epoch 197 | lr 0.00006 | loss 0.029 | train 99.78 | test 74.53 | best 74.67 | 33s | orth U 0.000 V 0.000 bal 0.000
+epoch 198 | lr 0.00002 | loss 0.029 | train 99.78 | test 74.41 | best 74.67 | 39s | orth U 0.000 V 0.000 bal 0.000
+epoch 199 | lr 0.00001 | loss 0.028 | train 99.84 | test 74.47 | best 74.67 | 40s | orth U 0.000 V 0.000 bal 0.000
+epoch 200 | lr 0.00000 | loss 0.029 | train 99.82 | test 74.37 | best 74.67 | 68s | orth U 0.000 V 0.000 bal 0.000 | 1 refresh(es): flipped 0.488 kept 0.971
+final test 74.37 | best test 74.67 (epoch 184) | 145 min
+saved to runs/fp_r0.2_init_every5ep.pt

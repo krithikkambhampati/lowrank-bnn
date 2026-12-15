@@ -1,0 +1,306 @@
+"""Plain (centralized, no FL) CIFAR training for the ResNet-18 in model.py. One run = one call.
+
+Usage:  python train.py                                    # full precision, full rank, SGD
+        python train.py --ratio 0.2                        # full precision, low rank (0.2x)
+        python train.py --binary wa --optimizer adam --lr 0.002 --weight_decay 0                 # binary, full rank
+        python train.py --binary wa --ratio 0.8 --optimizer adam --lr 0.002 --weight_decay 0     # binary, low rank
+
+Staged pipeline (each stage starts from the previous checkpoint, the FP 1x model is the teacher):
+        python train.py --save fp_1x.pt
+        python train.py --ratio 0.8 --binary w  --init_from fp_1x.pt --teacher fp_1x.pt --save w_08.pt  [adam flags]
+        python train.py --ratio 0.8 --binary wa --init_from w_08.pt  --teacher fp_1x.pt --save wa_08.pt [adam flags]
+
+Many runs at once: see sweep.py. Each run appends one line (its settings + best/final accuracy) to --results.
+"""
+import argparse
+import itertools
+import json
+import os
+import time
+
+import torch
+import torch.nn as nn
+
+from binary import clip_latent_weights
+from compute import cost, ops_factor
+from data import NUM_CLASSES, GPULoader, download
+from distill import kd_loss, load_teacher
+from exits import costs_up_to_exits, early_exit_table
+from lowrank import (factor_stats, fit_binary_factors, init_from_checkpoint, lowrank_params, rank_scales,
+                     recalibrate_bn, svd_refresh)
+from model import ResNet18
+
+parser = argparse.ArgumentParser()
+# --- what to compress (binary.py, lowrank.py) ---
+parser.add_argument("--binary", choices=["none", "w", "wa"], default="none",
+                    help="none = full precision, w = binary weights, wa = binary weights + activations")
+parser.add_argument("--bin_style", choices=["plus_minus_one", "zero_one"], default="plus_minus_one",
+                    help="plus_minus_one = BinaryNet: activations +-1, clip weights; zero_one = old FedHM code: activations {0,1}")
+parser.add_argument("--also_binarize", nargs="*", choices=["stem", "shortcut", "fc"], default=[],
+                    help="extra layers to binarize besides the 3x3 block convs (default: none, they stay full precision)")
+parser.add_argument("--ratio", type=float, default=1.0,
+                    help="1.0 = full rank; 0.2 / 0.4 / 0.8 = low-rank model (rank = ratio * channels)")
+parser.add_argument("--factorize", action="store_true",
+                    help="use the SVD factors U, V even at --ratio 1.0 or above (e.g. 1.0x = full size, but factored); "
+                         "without it, --ratio 1.0 is the normal model with no SVD")
+parser.add_argument("--factor_shape", choices=["kernel_split", "kernel_full"], default="kernel_split",
+                    help="kernel_split = 1x3 then 3x1 conv (FedHM); kernel_full = 3x3 then 1x1 conv")
+parser.add_argument("--lowrank_bin", choices=["separate", "product"], default="separate",
+                    help="separate = sign(V) sign(U); product = sign(V U)")
+parser.add_argument("--weight_scale", choices=["none", "channel"], default="none",
+                    help="channel = XNOR-Net scale mean|w| per output channel / per rank component (binary.py)")
+parser.add_argument("--block", choices=["standard", "bireal"], default="standard",
+                    help="bireal = Bi-Real Net block: a shortcut around every conv, real-valued main path (model.py)")
+# --- less inference compute (ideas.md; compute.py counts the effect) ---
+parser.add_argument("--shortcut", choices=["conv", "pool"], default="conv",
+                    help="pool = shortcuts without weights: average pool + repeated channels (model.py)")
+parser.add_argument("--lowrank_mid", choices=["none", "binary"], default="none",
+                    help="binary = BatchNorm + sign between the U and V convs, so both are true binary convs "
+                         "(needs --binary wa and --lowrank_bin separate; lowrank.py)")
+parser.add_argument("--quant8", nargs="*", choices=["stem", "fc"], default=[],
+                    help="layers that get 8-bit weights instead of 32-bit (quant.py)")
+parser.add_argument("--lowrank_first_block", action="store_true",
+                    help="make the first block (layer1, block 0) low rank too; it is kept full rank by default")
+parser.add_argument("--stem_stride", type=int, default=1,
+                    help="2 = the stem halves the image, every later layer has 4x fewer positions")
+parser.add_argument("--width", type=float, default=1.0, help="channel multiplier (1.0 = 64, 128, 256, 512)")
+parser.add_argument("--exits", action="store_true",
+                    help="early exits: classifiers after layer2 and layer3; easy images stop there (exits.py)")
+parser.add_argument("--exit_weight", type=float, default=1.0,
+                    help="with --exits: loss = final loss + exit_weight x (sum of the two exits' losses)")
+parser.add_argument("--rank_scale", action="store_true",
+                    help="one learned scale per rank component: weight = sign(V) diag(scale) sign(U) (lowrank.py)")
+parser.add_argument("--rank_l1", type=float, default=0.0,
+                    help="with --rank_scale: L1 penalty on the scales, pushes unimportant components to 0")
+parser.add_argument("--fit_binary_init", type=int, default=0,
+                    help="N > 0: before training, N steps per layer that fit sign(V) sign(U) to the starting "
+                         "weight (binary-aware init, lowrank.py); use with --init_from")
+parser.add_argument("--svd_refresh_every", type=int, default=0,
+                    help="every N epochs do --refresh (like the FedHM server's re-split); 0 = never")
+parser.add_argument("--svd_refresh_every_steps", type=int, default=0,
+                    help="every N training steps do --refresh instead (391 steps = 1 epoch at batch 128); 0 = never")
+parser.add_argument("--refresh", choices=["svd_and_adam", "svd_only", "adam_only"], default="svd_and_adam",
+                    help="svd_and_adam = re-split V@U by SVD and reset U,V's Adam state; svd_only = keep Adam state; "
+                         "adam_only = no SVD, only reset U,V's Adam state (to separate the two effects)")
+parser.add_argument("--keep_residual", action="store_true",
+                    help="keep the components the SVD dropped (frozen), so every refresh re-picks the top r from "
+                         "V@U + dropped part, instead of only re-splitting V@U (lowrank.py)")
+parser.add_argument("--factor_stats_every", type=int, default=0,
+                    help="N > 0: also measure the U, V drift (lowrank.factor_stats) every N training steps; it is "
+                         "always measured once per epoch, just before the refresh")
+parser.add_argument("--recal_bn", action="store_true",
+                    help="after each refresh, recompute BatchNorm running stats on 50 training batches")
+# --- where to start from / what to learn from (lowrank.py, distill.py) ---
+parser.add_argument("--init_from", default=None,
+                    help="checkpoint (from --save) to start from: full-rank -> SVD of its weights; low-rank -> its U, V")
+parser.add_argument("--teacher", default=None,
+                    help="full-precision full-rank checkpoint to distill from (see distill.py); off if not given")
+parser.add_argument("--kd_alpha", type=float, default=0.9, help="weight of the teacher term (1 - alpha on the labels)")
+parser.add_argument("--kd_temp", type=float, default=4.0, help="softmax temperature for distillation")
+# --- training ---
+parser.add_argument("--dataset", choices=["cifar100", "cifar10"], default="cifar100")
+parser.add_argument("--epochs", type=int, default=200)
+parser.add_argument("--batch_size", type=int, default=128)
+parser.add_argument("--optimizer", choices=["sgd", "adam"], default="sgd")
+parser.add_argument("--lr", type=float, default=0.1)
+parser.add_argument("--weight_decay", type=float, default=5e-4)
+parser.add_argument("--label_smoothing", type=float, default=0.0)
+parser.add_argument("--amp", action="store_true", help="bfloat16 autocast: about 2x faster on an L40S")
+parser.add_argument("--seed", type=int, default=0)
+# --- bookkeeping ---
+parser.add_argument("--name", default="run", help="run name, written to the results file")
+parser.add_argument("--results", default="runs/results.jsonl", help="one JSON line per finished run is appended here")
+parser.add_argument("--save", default=None, help="save the final model's state_dict to this path")
+parser.add_argument("--data_dir", default="./data")
+args = parser.parse_args()
+print(args)
+
+torch.manual_seed(args.seed)
+device = "cuda" if torch.cuda.is_available() else "cpu"
+num_classes = NUM_CLASSES[args.dataset]
+
+# ---------------- data (data.py) ----------------
+download(args.dataset, args.data_dir)
+train_loader = GPULoader(args.dataset, args.data_dir, True, args.batch_size, device)
+test_loader = GPULoader(args.dataset, args.data_dir, False, 1000, device)
+
+# ---------------- model / optimizer ----------------
+model = ResNet18(num_classes=num_classes, binary=args.binary, style=args.bin_style, also_binarize=args.also_binarize,
+                 ratio=args.ratio, factor_shape=args.factor_shape, lowrank_bin=args.lowrank_bin,
+                 weight_scale=args.weight_scale, block=args.block, factorize=args.factorize,
+                 keep_residual=args.keep_residual, lowrank_mid=args.lowrank_mid, rank_scale=args.rank_scale,
+                 shortcut=args.shortcut, quant8=args.quant8, lowrank_first_block=args.lowrank_first_block,
+                 stem_stride=args.stem_stride, width=args.width, exits=args.exits).to(device)
+n_params = sum(p.numel() for p in model.parameters())
+compute = cost(model)  # compute.py
+print(f"params: {n_params:,} | multiply-adds {compute['macs'] / 1e6:.1f} M | OPs {compute['ops'] / 1e6:.2f} M | "
+      f"bit-operations {compute['bops'] / 1e9:.3f} G | size {compute['size_mb']:.2f} MB")
+if args.init_from:
+    missing = init_from_checkpoint(model, torch.load(args.init_from, map_location=device))
+    print(f"initialized from {args.init_from}")
+    if missing:
+        print(f"  WARNING: not in the checkpoint, left at random init: {missing}")
+if args.fit_binary_init:
+    before, after = fit_binary_factors(model, args.fit_binary_init)
+    print(f"binary-aware init: relative error of sign(V) sign(U) {before:.3f} -> {after:.3f}")
+if args.bin_style == "plus_minus_one":
+    clip_latent_weights(model)  # start inside [-1, 1] too
+
+if args.optimizer == "sgd":
+    optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
+else:
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
+teacher = load_teacher(args.teacher, num_classes, device) if args.teacher else None
+
+
+def autocast():
+    return torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=args.amp and device == "cuda")
+
+
+drift = []      # lowrank.factor_stats, one entry per measurement; saved in the results line
+step = 0        # training steps so far
+refreshes = []  # the refreshes of the current epoch: what each changed ({} for adam_only), for the epoch line
+steps_per_epoch = -(-len(train_loader) // args.batch_size)
+refresh_steps = args.svd_refresh_every_steps or args.svd_refresh_every * steps_per_epoch  # 0 = never
+
+
+def log_drift(epoch):
+    stats = factor_stats(model)
+    if stats:
+        drift.append({"epoch": epoch, "step": step, **stats})
+    return stats
+
+
+def refresh(epoch):
+    """--refresh on every LowRankConv (lowrank.svd_refresh), right after measuring the drift it undoes."""
+    log_drift(epoch)
+    if args.refresh == "adam_only":
+        params = lowrank_params(model)
+        refreshes.append({})
+    else:
+        params, changed = svd_refresh(model)
+        if drift:
+            drift[-1].update(changed)  # what the refresh changed, next to the drift it undid
+        refreshes.append(changed)
+    if args.refresh != "svd_only":
+        for p in params:
+            optimizer.state.pop(p, None)  # forget U, V's Adam state (momentum and step size)
+    if args.bin_style == "plus_minus_one":
+        clip_latent_weights(model)
+
+
+def train_one_epoch(epoch):
+    global step
+    model.train()
+    total_loss, correct, seen = 0.0, 0, 0
+    for x, y in train_loader:
+        with autocast():
+            outs = model(x, all_exits=True)  # [final], or [exit after layer2, exit after layer3, final]
+            out = outs[-1]
+            if teacher is None:
+                losses = [criterion(o, y) for o in outs]
+            else:
+                with torch.no_grad():
+                    teacher_out = teacher(x)
+                losses = [kd_loss(o, teacher_out, y, criterion, args.kd_alpha, args.kd_temp) for o in outs]
+            loss = losses[-1] + args.exit_weight * sum(losses[:-1])  # the sum is 0 without --exits
+            if args.rank_l1:
+                loss = loss + args.rank_l1 * sum(s.abs().sum() for s in rank_scales(model))
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        if args.bin_style == "plus_minus_one":
+            clip_latent_weights(model)  # no-op unless the model has binary convs
+        step += 1
+        if refresh_steps and step % refresh_steps == 0:
+            refresh(epoch)  # also logs the drift
+        elif args.factor_stats_every and step % args.factor_stats_every == 0:
+            log_drift(epoch)
+        total_loss += loss.item() * len(y)
+        correct += (out.argmax(1) == y).sum().item()
+        seen += len(y)
+    return total_loss / seen, 100 * correct / seen
+
+
+@torch.no_grad()
+def evaluate(net):
+    net.eval()
+    correct = 0
+    for x, y in test_loader:
+        with autocast():
+            correct += (net(x).argmax(1) == y).sum().item()
+    return 100 * correct / len(test_loader)
+
+
+# ---------------- loop ----------------
+if teacher is not None:
+    print(f"teacher {args.teacher}: test {evaluate(teacher):.2f} (alpha {args.kd_alpha}, T {args.kd_temp})")
+best, best_epoch, run_start = 0.0, 0, time.time()
+log_drift(0)  # the start (all 0 after an SVD split, unless --fit_binary_init moved U, V)
+for epoch in range(1, args.epochs + 1):
+    start = time.time()
+    refreshes.clear()
+    train_loss, train_acc = train_one_epoch(epoch)  # refreshes inside, after every refresh_steps steps
+    if not drift or drift[-1]["step"] != step:
+        log_drift(epoch)  # drift at the end of the epoch (already logged if a refresh happened at this step)
+    stats = drift[-1] if drift else {}  # before the refresh, if one happened at the last step
+    drift_text = f" | orth U {stats['orth_U']:.3f} V {stats['orth_V']:.3f} bal {stats['balance']:.3f}" if stats else ""
+    if refreshes and refreshes[0]:
+        binary_change = sum(c["binary_change"] for c in refreshes) / len(refreshes)
+        kept = sum(c["kept"] for c in refreshes) / len(refreshes)
+        drift_text += f" | {len(refreshes)} refresh(es): binary change {binary_change:.3f} kept {kept:.3f}"
+    # once per epoch that had a refresh, before evaluating (the running stats only matter for the test)
+    if args.recal_bn and refreshes:
+        with autocast():
+            recalibrate_bn(model, itertools.islice((x for x, _ in train_loader), 50))
+    test_acc = evaluate(model)
+    scheduler.step()
+    if test_acc > best:
+        best, best_epoch = test_acc, epoch
+    print(f"epoch {epoch:3d} | lr {optimizer.param_groups[0]['lr']:.5f} | loss {train_loss:.3f} | "
+          f"train {train_acc:5.2f} | test {test_acc:5.2f} | best {best:5.2f} | {time.time() - start:.0f}s{drift_text}",
+          flush=True)
+
+minutes = (time.time() - run_start) / 60
+print(f"final test {test_acc:.2f} | best test {best:.2f} (epoch {best_epoch}) | {minutes:.0f} min")
+if args.rank_scale:
+    scales = torch.cat([s.detach().abs() for s in rank_scales(model)])
+    print(f"rank components with |scale| < 0.01: {(scales < 0.01).sum().item()} of {len(scales)}")
+
+
+@torch.no_grad()
+def early_exit_report():
+    """Accuracy of each exit alone, then accuracy vs average OPs for every threshold (exits.py)."""
+    model.eval()
+    probs, labels = [[], [], []], []
+    for x, y in test_loader:
+        with autocast():
+            outs = model(x, all_exits=True)
+        for k, o in enumerate(outs):
+            probs[k].append(o.float().softmax(1))
+        labels.append(y)
+    probs, labels = [torch.cat(p) for p in probs], torch.cat(labels)
+    costs = costs_up_to_exits(compute["rows"], ops_factor)
+    for name, p, c in zip(["after layer2", "after layer3", "final"], probs, costs):
+        print(f"exit {name:<13}: test {100 * (p.argmax(1) == labels).float().mean().item():5.2f} | OPs {c / 1e6:.2f} M")
+    table = early_exit_table(probs, labels, costs)
+    print("threshold | test acc | average OPs | % stopped after layer2 / layer3 / final")
+    for r in table:
+        print(f"{r['threshold']:9.2f} | {r['acc']:8.2f} | {r['ops'] / 1e6:9.2f} M | "
+              + " / ".join(f"{f:5.1f}" for f in r["stopped"]))
+    return table
+
+
+exit_table = early_exit_report() if args.exits else None
+if args.save:
+    torch.save(model.state_dict(), args.save)
+    print(f"saved to {args.save}")
+
+os.makedirs(os.path.dirname(args.results) or ".", exist_ok=True)
+with open(args.results, "a") as f:
+    f.write(json.dumps({**vars(args), "params": n_params, "best": best, "best_epoch": best_epoch,
+                        "final": test_acc, "minutes": round(minutes, 1),
+                        "macs": compute["macs"], "ops": compute["ops"], "bops": compute["bops"],
+                        "size_mb": round(compute["size_mb"], 3), "early_exit": exit_table, "drift": drift}) + "\n")

@@ -1,0 +1,7 @@
+runs/
+data/
+*.pt
+__pycache__/
+*.pyc
+wandb/
+sweep_new.log
