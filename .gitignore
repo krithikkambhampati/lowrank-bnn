@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 wandb/
 sweep_new.log
+.venv
