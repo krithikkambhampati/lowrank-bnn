@@ -24,8 +24,9 @@ import torch.nn as nn
 from binary import clip_latent_weights
 from compute import cost, ops_factor
 from data import NUM_CLASSES, GPULoader, download
-from distill import kd_loss, load_teacher
+from distill import BlockOutputs, feature_loss, kd_loss, load_teacher
 from exits import costs_up_to_exits, early_exit_table
+from littlebit import conv_bits_per_weight
 from lowrank import (factor_stats, fit_binary_factors, init_from_checkpoint, lowrank_params, rank_scales,
                      recalibrate_bn, svd_refresh)
 from model import ResNet18
@@ -64,6 +65,11 @@ parser.add_argument("--lowrank_first_block", action="store_true",
 parser.add_argument("--stem_stride", type=int, default=1,
                     help="2 = the stem halves the image, every later layer has 4x fewer positions")
 parser.add_argument("--width", type=float, default=1.0, help="channel multiplier (1.0 = 64, 128, 256, 512)")
+parser.add_argument("--fc", choices=["linear", "littlebit"], default="linear",
+                    help="littlebit = the fc as binary low-rank factors with learned scales (littlebit.py)")
+parser.add_argument("--fc_rank", type=int, default=25,
+                    help="with --fc littlebit: rank of each path; for CIFAR-100, 25 = 1 bit per weight, 7 = 0.55")
+parser.add_argument("--fc_no_residual", action="store_true", help="with --fc littlebit: only the primary path")
 parser.add_argument("--exits", action="store_true",
                     help="early exits: classifiers after layer2 and layer3; easy images stop there (exits.py)")
 parser.add_argument("--exit_weight", type=float, default=1.0,
@@ -90,6 +96,12 @@ parser.add_argument("--factor_stats_every", type=int, default=0,
                          "always measured once per epoch, just before the refresh")
 parser.add_argument("--recal_bn", action="store_true",
                     help="after each refresh, recompute BatchNorm running stats on 50 training batches")
+parser.add_argument("--conv_bpw", type=float, default=0,
+                    help="> 0: the 3x3 convs in all blocks as LittleBit layers with about this many bits per weight, "
+                         "e.g. 1.0 or 0.55 (littlebit.py); needs --init_from; uses --factor_shape")
+parser.add_argument("--conv_no_residual", action="store_true", help="with --conv_bpw: only the primary path")
+parser.add_argument("--freeze_backbone", action="store_true",
+                    help="train only the fc; everything before it stays exactly as in --init_from (BatchNorm too)")
 # --- where to start from / what to learn from (lowrank.py, distill.py) ---
 parser.add_argument("--init_from", default=None,
                     help="checkpoint (from --save) to start from: full-rank -> SVD of its weights; low-rank -> its U, V")
@@ -97,6 +109,8 @@ parser.add_argument("--teacher", default=None,
                     help="full-precision full-rank checkpoint to distill from (see distill.py); off if not given")
 parser.add_argument("--kd_alpha", type=float, default=0.9, help="weight of the teacher term (1 - alpha on the labels)")
 parser.add_argument("--kd_temp", type=float, default=4.0, help="softmax temperature for distillation")
+parser.add_argument("--kd_inter", type=float, default=0.0,
+                    help="with --teacher: weight of the MSE between student and teacher block outputs (LittleBit: 10)")
 # --- training ---
 parser.add_argument("--dataset", choices=["cifar100", "cifar10"], default="cifar100")
 parser.add_argument("--epochs", type=int, default=200)
@@ -112,7 +126,19 @@ parser.add_argument("--name", default="run", help="run name, written to the resu
 parser.add_argument("--results", default="runs/results.jsonl", help="one JSON line per finished run is appended here")
 parser.add_argument("--save", default=None, help="save the final model's state_dict to this path")
 parser.add_argument("--data_dir", default="./data")
+parser.add_argument("--wandb", action="store_true",
+                    help="also log to Weights & Biases (run `wandb login` once, or set WANDB_MODE=offline)")
+parser.add_argument("--wandb_project", default="lowrank-bnn")
+parser.add_argument("--wandb_group", default=None, help="groups runs in the W&B page; sweep.py sets it to the stage")
 args = parser.parse_args()
+if args.fc == "littlebit" and ("fc" in args.quant8 or "fc" in args.also_binarize):
+    parser.error("--fc littlebit cannot be combined with --quant8 fc or --also_binarize fc")
+if args.conv_bpw and (not args.init_from or args.binary != "none" or args.ratio != 1 or args.factorize):
+    parser.error("--conv_bpw needs --init_from, and does not combine with --binary, --ratio or --factorize")
+if args.kd_inter and not args.teacher:
+    parser.error("--kd_inter needs --teacher")
+if args.freeze_backbone and (not args.init_from or args.exits):
+    parser.error("--freeze_backbone needs --init_from, and does not work with --exits")
 print(args)
 
 torch.manual_seed(args.seed)
@@ -130,11 +156,28 @@ model = ResNet18(num_classes=num_classes, binary=args.binary, style=args.bin_sty
                  weight_scale=args.weight_scale, block=args.block, factorize=args.factorize,
                  keep_residual=args.keep_residual, lowrank_mid=args.lowrank_mid, rank_scale=args.rank_scale,
                  shortcut=args.shortcut, quant8=args.quant8, lowrank_first_block=args.lowrank_first_block,
-                 stem_stride=args.stem_stride, width=args.width, exits=args.exits).to(device)
+                 stem_stride=args.stem_stride, width=args.width, exits=args.exits,
+                 fc=args.fc, fc_rank=args.fc_rank, fc_residual=not args.fc_no_residual,
+                 conv_bpw=args.conv_bpw, conv_residual=not args.conv_no_residual).to(device)
 n_params = sum(p.numel() for p in model.parameters())
 compute = cost(model)  # compute.py
 print(f"params: {n_params:,} | multiply-adds {compute['macs'] / 1e6:.1f} M | OPs {compute['ops'] / 1e6:.2f} M | "
       f"bit-operations {compute['bops'] / 1e9:.3f} G | size {compute['size_mb']:.2f} MB")
+if args.wandb:
+    import wandb  # only needed with --wandb
+    wandb.init(project=args.wandb_project, group=args.wandb_group, name=args.name,
+               config={**vars(args), "params": n_params, **{k: compute[k] for k in ["macs", "ops", "bops", "size_mb"]}})
+    wandb.define_metric("epoch")
+    wandb.define_metric("*", step_metric="epoch")  # x-axis of every chart
+
+
+def log_wandb(prefix, values):
+    """Log {prefix/key: value} at the current training step (calls at the same step are merged); no-op without --wandb.
+    The charts' x-axis is epoch = step / steps_per_epoch, so measurements inside an epoch get e.g. 0.51."""
+    if args.wandb:
+        wandb.log({"epoch": step / steps_per_epoch, **{f"{prefix}/{k}": v for k, v in values.items()}}, step=step)
+
+
 if args.init_from:
     missing = init_from_checkpoint(model, torch.load(args.init_from, map_location=device))
     print(f"initialized from {args.init_from}")
@@ -146,13 +189,27 @@ if args.fit_binary_init:
 if args.bin_style == "plus_minus_one":
     clip_latent_weights(model)  # start inside [-1, 1] too
 
+fc_bpw = model.fc.bits_per_weight() if args.fc == "littlebit" else None
+if fc_bpw:
+    print(f"LittleBit fc: rank {args.fc_rank} x {len(model.fc.paths)} path(s), {fc_bpw:.2f} bits per weight")
+conv_bits = conv_bits_per_weight(model)
+if conv_bits:
+    print(f"LittleBit convs: {conv_bits:.2f} bits per weight on average")
+if args.freeze_backbone:
+    for name, p in model.named_parameters():
+        p.requires_grad = name.startswith("fc.")
+trained = [p for p in model.parameters() if p.requires_grad]
+
 if args.optimizer == "sgd":
-    optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
+    optimizer = torch.optim.SGD(trained, lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
 else:
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.Adam(trained, lr=args.lr, weight_decay=args.weight_decay)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
 teacher = load_teacher(args.teacher, num_classes, device) if args.teacher else None
+
+if args.kd_inter:
+    student_blocks, teacher_blocks = BlockOutputs(model), BlockOutputs(teacher)
 
 
 def autocast():
@@ -170,6 +227,7 @@ def log_drift(epoch):
     stats = factor_stats(model)
     if stats:
         drift.append({"epoch": epoch, "step": step, **stats})
+        log_wandb("drift", stats)
     return stats
 
 
@@ -184,6 +242,7 @@ def refresh(epoch):
         if drift:
             drift[-1].update(changed)  # what the refresh changed, next to the drift it undid
         refreshes.append(changed)
+        log_wandb("refresh", changed)
     if args.refresh != "svd_only":
         for p in params:
             optimizer.state.pop(p, None)  # forget U, V's Adam state (momentum and step size)
@@ -193,7 +252,7 @@ def refresh(epoch):
 
 def train_one_epoch(epoch):
     global step
-    model.train()
+    model.train(not args.freeze_backbone)  # frozen: BatchNorm keeps the checkpoint's statistics
     total_loss, correct, seen = 0.0, 0, 0
     for x, y in train_loader:
         with autocast():
@@ -206,6 +265,8 @@ def train_one_epoch(epoch):
                     teacher_out = teacher(x)
                 losses = [kd_loss(o, teacher_out, y, criterion, args.kd_alpha, args.kd_temp) for o in outs]
             loss = losses[-1] + args.exit_weight * sum(losses[:-1])  # the sum is 0 without --exits
+            if args.kd_inter:
+                loss = loss + args.kd_inter * feature_loss(student_blocks, teacher_blocks)
             if args.rank_l1:
                 loss = loss + args.rank_l1 * sum(s.abs().sum() for s in rank_scales(model))
         optimizer.zero_grad()
@@ -238,6 +299,14 @@ def evaluate(net):
 if teacher is not None:
     print(f"teacher {args.teacher}: test {evaluate(teacher):.2f} (alpha {args.kd_alpha}, T {args.kd_temp})")
 best, best_epoch, run_start = 0.0, 0, time.time()
+start_acc = None
+if args.init_from:
+    if conv_bits:  # the init changes the convs' outputs, so the checkpoint's BatchNorm statistics no longer fit
+        with autocast():
+            recalibrate_bn(model, itertools.islice((x for x, _ in train_loader), 50))
+    start_acc = evaluate(model)
+    print(f"test before training: {start_acc:.2f}")
+    log_wandb("test", {"acc": start_acc})
 log_drift(0)  # the start (all 0 after an SVD split, unless --fit_binary_init moved U, V)
 for epoch in range(1, args.epochs + 1):
     start = time.time()
@@ -256,12 +325,15 @@ for epoch in range(1, args.epochs + 1):
         with autocast():
             recalibrate_bn(model, itertools.islice((x for x, _ in train_loader), 50))
     test_acc = evaluate(model)
+    lr = optimizer.param_groups[0]["lr"]  # the lr this epoch used (the line printed below shows the next epoch's)
     scheduler.step()
     if test_acc > best:
         best, best_epoch = test_acc, epoch
     print(f"epoch {epoch:3d} | lr {optimizer.param_groups[0]['lr']:.5f} | loss {train_loss:.3f} | "
           f"train {train_acc:5.2f} | test {test_acc:5.2f} | best {best:5.2f} | {time.time() - start:.0f}s{drift_text}",
           flush=True)
+    log_wandb("train", {"loss": train_loss, "acc": train_acc, "lr": lr})
+    log_wandb("test", {"acc": test_acc, "best": best})
 
 minutes = (time.time() - run_start) / 60
 print(f"final test {test_acc:.2f} | best test {best:.2f} (epoch {best_epoch}) | {minutes:.0f} min")
@@ -301,6 +373,13 @@ if args.save:
 os.makedirs(os.path.dirname(args.results) or ".", exist_ok=True)
 with open(args.results, "a") as f:
     f.write(json.dumps({**vars(args), "params": n_params, "best": best, "best_epoch": best_epoch,
-                        "final": test_acc, "minutes": round(minutes, 1),
+                        "final": test_acc, "start": start_acc, "fc_bpw": fc_bpw, "conv_bits": conv_bits, "minutes": round(minutes, 1),
                         "macs": compute["macs"], "ops": compute["ops"], "bops": compute["bops"],
                         "size_mb": round(compute["size_mb"], 3), "early_exit": exit_table, "drift": drift}) + "\n")
+
+if args.wandb:
+    wandb.summary.update({"best": best, "best_epoch": best_epoch, "final": test_acc, "minutes": round(minutes, 1)})
+    if exit_table:
+        columns = ["threshold", "acc", "ops"]
+        wandb.log({"early_exit": wandb.Table(columns=columns, data=[[r[c] for c in columns] for r in exit_table])})
+    wandb.finish()

@@ -9,6 +9,7 @@
 # Settings (environment variables, defaults are for likhit):
 #   PY       python to use                         GPUS      GPU ids, e.g. 1,2 (runs are spread over them)
 #   DATA     folder with cifar-100-python          PARALLEL  runs at the same time on all GPUs together (default 6)
+#   WANDB=1  also log every run to Weights & Biases (run `wandb login` once first)
 # On the srija server (GPU 0 is used by someone else, home disk is full, so this folder lives in /scratch):
 #   PY=$HOME/PrismBP/.venv/bin/python DATA=$HOME/krithik/FLBNN_FedHM/data/cifar100 GPUS=1,2 PARALLEL=8 bash run_new.sh
 #
@@ -39,4 +40,5 @@ $PY compute.py 2>&1 | tee runs/compute.txt
 STAGES=${STAGES:-14 15 16 17 18 19 20}
 echo "== sweep: stages $STAGES on GPUs $GPUS"
 $PY sweep.py --stages $STAGES --parallel "${PARALLEL:-6}" --gpus "$GPUS" --data_dir "$DATA" \
+    $([ "${WANDB:-0}" = 1 ] && echo --wandb) \
     2>&1 | tee -a sweep_new.log

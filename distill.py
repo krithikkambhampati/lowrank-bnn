@@ -8,11 +8,14 @@ A frozen, trained full-precision model (the teacher) runs on every training batc
   T     : temperature; > 1 softens both distributions so the small probabilities ("looks a bit like a dog") count
   T^2   : keeps the gradient size of the KL term independent of T (standard)
   alpha : how much the teacher counts versus the labels
+
+--kd_inter L adds  L * mean squared error between the student's and the teacher's features, averaged over the outputs
+of the 8 residual blocks (LittleBit, eq. 11, with L = 10; the paper matches hidden states between its layers).
 """
 import torch
 import torch.nn.functional as F
 
-from model import ResNet18
+from model import BasicBlock, ResNet18
 
 
 def load_teacher(path, num_classes, device):
@@ -34,3 +37,19 @@ def kd_loss(student_logits, teacher_logits, labels, criterion, alpha, temp):
         reduction="batchmean",
     ) * temp * temp
     return (1 - alpha) * label_loss + alpha * teacher_loss
+
+
+class BlockOutputs:
+    """Keeps the output of every residual block of a net from its latest forward pass."""
+
+    def __init__(self, net):
+        self.outputs = {}
+        for name, m in net.named_modules():
+            if isinstance(m, BasicBlock):
+                m.register_forward_hook(lambda m, inp, out, name=name: self.outputs.__setitem__(name, out))
+
+
+def feature_loss(student, teacher):
+    """Mean over the blocks of the MSE between two BlockOutputs."""
+    losses = [F.mse_loss(out.float(), teacher.outputs[name].float()) for name, out in student.outputs.items()]
+    return sum(losses) / len(losses)

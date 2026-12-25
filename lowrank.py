@@ -331,6 +331,12 @@ def init_from_checkpoint(model, state):
             continue
         loaded |= {name + ".U", name + ".V", name + ".residual"}
 
+    for name, m in model.named_modules():
+        if hasattr(m, "paths") and name + ".weight" in state:  # normal fc or conv -> LittleBit (littlebit.py)
+            error = m.set_full(state[name + ".weight"])
+            print(f"{name}: LittleBit init, relative error of the weight {error:.3f}")
+            loaded |= {f"{name}.{k}" for k in m.state_dict() if k != "bias"}
+
     own = model.state_dict()
     rest = {k: v for k, v in state.items() if k in own and k not in loaded}
     model.load_state_dict(rest, strict=False)

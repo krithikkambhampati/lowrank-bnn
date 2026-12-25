@@ -33,6 +33,7 @@ import torch
 import torch.nn as nn
 
 from binary import BinaryConv2d, BinaryLinear
+from littlebit import SCALE_BITS, LittleBitConv, LittleBitLayer, LittleBitLinear
 from lowrank import LowRankConv
 from model import ResNet18
 from quant import Quant8Conv2d, Quant8Linear
@@ -67,6 +68,14 @@ def lowrank_rows(m, in_shape, out_shape):
 def layer_rows(m, in_shape, out_shape):
     if isinstance(m, LowRankConv):
         return lowrank_rows(m, in_shape, out_shape)
+    if isinstance(m, LittleBitConv):  # the same, with the factors as two convs (see lowrank_rows for the positions)
+        split, k = m.factor_shape == "kernel_split", len(m.paths)
+        mid = in_shape[2] * out_shape[3] if split else out_shape[2] * out_shape[3]
+        out = out_shape.numel() * (3 if split else 1)
+        return [(k * m.rank * (m.cols * mid + out), 1, 32), (k * ((m.cols + m.rank) * mid + out), SCALE_BITS, 32)]
+    if isinstance(m, LittleBitLinear):  # per path: the V product, the U product, the three scales (real-valued inputs)
+        n, k = m.rows + m.cols, len(m.paths)
+        return [(k * m.rank * n, 1, 32), (k * (n + m.rank), SCALE_BITS, 32)]
     if isinstance(m, nn.Linear):
         macs = m.in_features * m.out_features
     else:
@@ -90,6 +99,10 @@ def size_bits(model):
                 bits += m.out_ch * m.in_ch * 9
             if m.scale is not None:
                 bits += 32 * m.rank
+        elif isinstance(m, LittleBitLinear):
+            bits += m.weight_bits() + 32 * m.bias.numel()
+        elif isinstance(m, LittleBitConv):
+            bits += m.weight_bits()
         elif isinstance(m, (nn.Conv2d, nn.Linear, nn.BatchNorm2d)):
             w_bits = 1 if isinstance(m, (BinaryConv2d, BinaryLinear)) else 8 if isinstance(m, (Quant8Conv2d, Quant8Linear)) else 32
             bits += w_bits * m.weight.numel() + (32 * m.bias.numel() if m.bias is not None else 0)
@@ -102,7 +115,7 @@ def cost(model):
     (layer name, multiply-adds, weight bits, input bits)). Early-exit heads are counted too (see exits.py).
     """
     shapes = {}
-    layers = {name: m for name, m in model.named_modules() if isinstance(m, (nn.Conv2d, nn.Linear, LowRankConv))}
+    layers = {name: m for name, m in model.named_modules() if isinstance(m, (nn.Conv2d, nn.Linear, LowRankConv, LittleBitLayer))}
     hooks = [m.register_forward_hook(lambda m, inp, out: shapes.__setitem__(m, (inp[0].shape, out.shape)))
              for m in layers.values()]
     was_training = model.training

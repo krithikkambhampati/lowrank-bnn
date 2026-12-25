@@ -16,6 +16,7 @@ An SVD refresh can re-split V U during training (see `docs/refresh_math.md`).
 | `lowrank.py` | low-rank conv (V U), SVD init, SVD refresh, residual, U/V drift stats |
 | `binary.py` | sign with straight-through estimator, binary conv / linear |
 | `quant.py` | 8-bit layers |
+| `littlebit.py` | LittleBit: binary low-rank factors with learned scales, for the fc (`--fc littlebit`) and the 3x3 convs (`--conv_bpw`) |
 | `distill.py` | knowledge distillation loss |
 | `exits.py` | early exits |
 | `compute.py` | params, size, MACs / BOPs of each setting |
@@ -38,6 +39,10 @@ python train.py --binary wa --ratio 0.2 --init_from fp_1x.pt --teacher fp_1x.pt 
 #   add --lowrank_bin product for sign(V U); --svd_refresh_every_steps 50 --recal_bn for refresh
 
 STAGES="21" bash run_new.sh                                       # a sweep stage (see sweep.py)
+
+wandb login                                                       # once, for Weights & Biases logging (optional)
+python train.py --wandb --name my_run                             # one run (project: --wandb_project, default lowrank-bnn)
+WANDB=1 STAGES="21" bash run_new.sh                               # a sweep stage, grouped by stage in W&B
 ```
 
 ## Run names

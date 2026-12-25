@@ -29,12 +29,15 @@ Options aimed at inference compute (see ideas.md; compute.py counts the effect o
   --quant8        : 8-bit weights for the stem and/or the fc (quant.py)
   --stem_stride 2 : the stem halves the image, so every later layer works on 4x fewer positions
   --width         : channel multiplier (1.0 = 64, 128, 256, 512)
+  --fc littlebit  : the fc as binary low-rank factors with learned scales (littlebit.py)
+  --conv_bpw      : the 3x3 block convs as LittleBit layers with this many bits per weight (littlebit.py)
   --exits         : two extra classifiers, after layer2 and layer3, so easy images can stop early (exits.py)
 """
 import torch.nn as nn
 import torch.nn.functional as F
 
 from binary import BinaryConv2d, BinaryLinear, activation
+from littlebit import LittleBitConv, LittleBitLinear
 from lowrank import LowRankConv
 from quant import Quant8Conv2d, Quant8Linear
 
@@ -50,6 +53,8 @@ def conv(in_ch, out_ch, kernel, stride, binarize_this, opts, binarize_input=True
 
 def block_conv(in_ch, out_ch, stride, lowrank, opts):
     """The 3x3 conv inside the blocks: low rank (lowrank.py) or full rank; binary whenever --binary is on."""
+    if opts["conv_bpw"]:  # LittleBit: every block conv, also in the first block
+        return LittleBitConv(in_ch, out_ch, stride, opts["conv_bpw"], opts["factor_shape"], opts["conv_residual"])
     if lowrank:
         return LowRankConv(in_ch, out_ch, stride, opts["ratio"], opts["factor_shape"],
                            opts["binary"], opts["style"], opts["lowrank_bin"], opts["weight_scale"],
@@ -113,6 +118,9 @@ class ResNet18(nn.Module):
     lowrank_mid   : 'none' or 'binary' (BatchNorm + sign between the U conv and the V conv)  -> lowrank.py
     rank_scale    : True = one learned scale per rank component                              -> lowrank.py
     shortcut, quant8, lowrank_first_block, stem_stride, width, exits : see top of this file
+    conv_bpw, conv_residual  : > 0 = LittleBit 3x3 block convs with about this many bits per weight, second path
+                               (0 = off)                                                    -> littlebit.py
+    fc, fc_rank, fc_residual : 'linear' or 'littlebit', its rank per path, second path  -> littlebit.py
     factor_shape  : 'kernel_split' or 'kernel_full'                                        -> lowrank.py
     lowrank_bin   : 'separate' or 'product'                                                -> lowrank.py
     weight_scale  : 'none' or 'channel' (XNOR-Net scale on binary weights)                 -> binary.py
@@ -122,12 +130,13 @@ class ResNet18(nn.Module):
     def __init__(self, num_classes=100, binary="none", style="plus_minus_one", also_binarize=(),
                  ratio=1.0, factor_shape="kernel_split", lowrank_bin="separate", weight_scale="none",
                  block="standard", factorize=False, keep_residual=False, lowrank_mid="none", rank_scale=False,
-                 shortcut="conv", quant8=(), lowrank_first_block=False, stem_stride=1, width=1.0, exits=False):
+                 shortcut="conv", quant8=(), lowrank_first_block=False, stem_stride=1, width=1.0, exits=False,
+                 fc="linear", fc_rank=25, fc_residual=True, conv_bpw=0, conv_residual=True):
         super().__init__()
         self.opts = dict(binary=binary, style=style, also_binarize=tuple(also_binarize), ratio=ratio,
                          factor_shape=factor_shape, lowrank_bin=lowrank_bin, weight_scale=weight_scale, block=block,
                          keep_residual=keep_residual, lowrank_mid=lowrank_mid, rank_scale=rank_scale,
-                         shortcut=shortcut)
+                         shortcut=shortcut, conv_bpw=conv_bpw, conv_residual=conv_residual)
         low = ratio < 1.0 or factorize
         c = round(64 * width)  # channels of the first stage; they double in every later stage
 
@@ -145,7 +154,9 @@ class ResNet18(nn.Module):
         self.layer3 = self._make_stage(2 * c, 4 * c, 2, [low, low])
         self.layer4 = self._make_stage(4 * c, 8 * c, 2, [low, low])
 
-        if "fc" in quant8:
+        if fc == "littlebit":
+            self.fc = LittleBitLinear(8 * c, num_classes, fc_rank, fc_residual)
+        elif "fc" in quant8:
             self.fc = Quant8Linear(8 * c, num_classes)
         elif binary != "none" and "fc" in also_binarize:
             self.fc = BinaryLinear(8 * c, num_classes, binarize_input=(binary == "wa"), style=style)  # no scale on fc

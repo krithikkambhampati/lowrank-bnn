@@ -15,6 +15,10 @@
   10. the binary-aware init lowers the error of sign(V) sign(U)
   11. early exits give three outputs, their costs add up, and threshold 1.0 is the plain network
   12. the drift measure (factor_stats) is 0 after an SVD split, grows when U, V are trained, and a refresh resets it
+  13. LittleBit fc: eq. 5 equals the full matrix, the residual path lowers the error, size matches the paper's formula,
+      a checkpoint round-trips, and every one of its parameters gets a gradient
+  14. LittleBit convs: one conv with the full weight equals the factors run one after the other, sizes stay under the
+      target, a checkpoint round-trips, every parameter gets a gradient, and the feature loss is 0 for equal nets
 """
 import itertools
 
@@ -194,5 +198,65 @@ reset = factor_stats(model)
 assert all(v < 1e-3 for v in reset.values()), reset
 assert changed["kept"] > 0.999, changed  # no residual: the same r directions, only re-split
 print(f"12 ok: drift 0 -> orth U {moved['orth_U']:.3f}, balance {moved['balance']:.3f} -> 0 after refresh")
+
+# 13. LittleBit fc (littlebit.py)
+from compute import cost  # noqa: E402
+from littlebit import LittleBitLinear  # noqa: E402
+W = torch.randn(100, 512, device=device) @ torch.diag(torch.linspace(1, 0.1, 512, device=device))
+errors = {}
+for residual in (False, True):
+    layer = LittleBitLinear(512, 100, 25, residual).to(device)
+    errors[residual] = layer.set_full(W)
+    z = torch.randn(8, 512, device=device)
+    full = sum(p.weight() for p in layer.paths)
+    assert torch.allclose(layer(z), F.linear(z, full, layer.bias), atol=1e-3)
+    assert abs(errors[residual] - ((W - full).norm() / W.norm()).item()) < 1e-4
+assert errors[True] < errors[False] < 1, errors
+assert layer.weight_bits() == 2 * 25 * 612 + 32 * 612 + 32 * 25  # eq. 16
+full_model = ResNet18().to(device)
+a = ResNet18(fc="littlebit", fc_rank=25).to(device)
+assert init_from_checkpoint(a, full_model.state_dict()) == []
+assert torch.equal(a.fc.bias, full_model.fc.bias) and torch.equal(a.conv1.weight, full_model.conv1.weight)
+b = ResNet18(fc="littlebit", fc_rank=25).to(device)
+assert init_from_checkpoint(b, a.state_dict()) == []
+assert torch.equal(a.eval()(x), b.eval()(x))
+a.zero_grad()
+a(x).logsumexp(1).mean().backward()
+assert all(p.grad is not None and p.grad.abs().sum() > 0 for p in a.fc.parameters())
+assert cost(a)["size_mb"] < cost(full_model)["size_mb"]
+print(f"13 ok: LittleBit fc, init error {errors[False]:.3f}, with the residual path {errors[True]:.3f}")
+
+# 14. LittleBit convs
+from distill import BlockOutputs, feature_loss  # noqa: E402
+from littlebit import LittleBitConv, conv_bits_per_weight  # noqa: E402
+for shape, stride in itertools.product(["kernel_split", "kernel_full"], [1, 2]):
+    layer = LittleBitConv(16, 32, stride, 2.0, shape).to(device)
+    w = torch.randn(32, 16, 3, 3, device=device)
+    assert abs(layer.set_full(w) - ((w - layer.full_weight()).norm() / w.norm()).item()) < 1e-4
+    layer = layer.double()  # float32 convs on a GPU are only accurate to ~1e-3 (TF32)
+    z = torch.randn(2, 16, 8, 8, device=device, dtype=torch.float64)
+    split, r, total = shape == "kernel_split", layer.rank, 0
+    for p in layer.paths:  # V^T with g, then l, then U with h
+        V, U = torch.sign(p.V).T * p.g, p.h[:, None] * torch.sign(p.U) * p.l
+        if split:
+            mid = F.conv2d(z, V.reshape(r, 16, 1, 3), stride=(1, stride), padding=(0, 1))
+            total = total + F.conv2d(mid, U.reshape(32, 3, r).permute(0, 2, 1).reshape(32, r, 3, 1),
+                                     stride=(stride, 1), padding=(1, 0))
+        else:
+            total = total + F.conv2d(F.conv2d(z, V.reshape(r, 16, 3, 3), stride=stride, padding=1),
+                                     U.reshape(32, r, 1, 1))
+    assert torch.allclose(layer(z), total, atol=1e-8)
+a = ResNet18(conv_bpw=0.55).to(device)
+assert init_from_checkpoint(a, full_model.state_dict()) == []
+convs = [m for m in a.modules() if isinstance(m, LittleBitConv)]
+assert len(convs) == 16 and all(m.bits_per_weight() <= 0.55 for m in convs)
+b = ResNet18(conv_bpw=0.55).to(device)
+assert init_from_checkpoint(b, a.state_dict()) == []
+taps = BlockOutputs(a), BlockOutputs(b)
+assert torch.equal(a.eval()(x), b.eval()(x)) and feature_loss(*taps).item() == 0 and len(taps[0].outputs) == 8
+a(x).logsumexp(1).mean().backward()
+assert all(p.grad is not None and p.grad.abs().sum() > 0 for m in convs for p in m.parameters())
+assert cost(a)["size_mb"] < 0.1 * cost(full_model)["size_mb"]
+print(f"14 ok: LittleBit convs, {conv_bits_per_weight(a):.3f} bits per weight at target 0.55")
 
 print("all checks passed")

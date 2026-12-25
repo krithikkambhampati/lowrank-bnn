@@ -16,6 +16,7 @@ Usage:
     python sweep.py --stages 5 --dry                   # only print the commands
     python sweep.py --summary                          # table of all finished runs
     python sweep.py --stages 14 --gpus 1,2 --parallel 8  # spread the runs over GPUs 1 and 2
+    python sweep.py --stages 21 --wandb                # also log every run to Weights & Biases, grouped by stage
 """
 import argparse
 import json
@@ -197,6 +198,7 @@ def main():
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--extra", default="--amp", help="flags added to every run (default: bf16 autocast)")
     p.add_argument("--data_dir", default="./data", help="folder that contains (or will contain) cifar-100-python")
+    p.add_argument("--wandb", action="store_true", help="log every run to Weights & Biases, grouped by stage")
     p.add_argument("--list", action="store_true")
     p.add_argument("--dry", action="store_true")
     p.add_argument("--summary", action="store_true")
@@ -265,8 +267,12 @@ def main():
 
 
 def command(name, flags, args):
+    wandb_flags = ""
+    if args.wandb:
+        stage = next(k for k, (_, runs) in STAGES.items() if name in runs)
+        wandb_flags = f"--wandb --wandb_group stage{stage} "
     return (f"{sys.executable} train.py --name {name} --epochs {args.epochs} --save {ckpt(name)} "
-            f"--results {RUNS}/results.jsonl --data_dir {args.data_dir} {args.extra} {flags}")
+            f"--results {RUNS}/results.jsonl --data_dir {args.data_dir} {wandb_flags}{args.extra} {flags}")
 
 
 if __name__ == "__main__":
