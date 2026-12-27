@@ -1,0 +1,30 @@
+7 runs to do in stages [31], up to 7 at a time
+13:00 start  wa_r0.2_product_init_kd_ortho50s (GPU 1)
+13:00 start  wa_r0.2_product_init_kd_sgd_every_never (GPU 1)
+13:00 start  wa_r0.2_product_init_kd_sgd_every50s (GPU 1)
+13:00 start  wa_r0.2_init_kd_orthpen1 (GPU 1)
+13:00 start  wa_r0.2_init_kd_orthpen10 (GPU 1)
+13:00 start  wa_r0.2_product_init_kd_orthpen10 (GPU 1)
+13:00 start  wa_r0.2_init_kd_every50s_until10 (GPU 1)
+15:11 done   wa_r0.2_init_kd_every50s_until10
+15:20 done   wa_r0.2_product_init_kd_sgd_every_never
+15:32 done   wa_r0.2_init_kd_orthpen1
+15:32 done   wa_r0.2_product_init_kd_orthpen10
+15:33 done   wa_r0.2_init_kd_orthpen10
+17:41 done   wa_r0.2_product_init_kd_sgd_every50s
+06:30 done   wa_r0.2_product_init_kd_ortho50s
+run                                  best  final  @ep  epochs   min      params
+fp_1x                               78.48  78.44  188     200    54  11,220,132
+wa_r0.2_init_kd_balance50s          60.26  60.26  200     200   106   1,862,052
+wa_r0.2_product_init_kd_balance50s  61.17  60.88  187     200   106   1,862,052
+wa_r0.2_product_init_kd_every_never_seed1  60.50  60.10  186     200    87   1,862,052
+wa_r0.2_product_init_kd_every50s_seed1  62.96  62.49  191     200   182   1,862,052
+fp_r0.2_init_adam_every_never       75.39  75.23  174     200    68   1,862,052
+fp_r0.2_init_adam_every50s          74.97  74.72  187     200   181   1,862,052
+wa_r0.2_product_init_kd_ortho50s    51.28  51.05  199     200  1040   1,862,052
+wa_r0.2_product_init_kd_sgd_every_never  60.90  60.45  198     200   131   1,862,052
+wa_r0.2_product_init_kd_sgd_every50s  59.86  59.51  192     200   272   1,862,052
+wa_r0.2_init_kd_orthpen1            61.20  61.20  200     200   143   1,862,052
+wa_r0.2_init_kd_orthpen10           61.05  60.75  198     200   143   1,862,052
+wa_r0.2_product_init_kd_orthpen10   62.93  62.59  196     200   143   1,862,052
+wa_r0.2_init_kd_every50s_until10    62.12  62.12  200     200   125   1,862,052

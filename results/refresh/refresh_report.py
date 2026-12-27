@@ -8,6 +8,9 @@ EVERY = [("_never", "never", 0), ("25ep", "25 epochs", 9775), ("5ep", "5 epochs"
          ("200s", "200 steps", 200), ("50s", "50 steps", 50)]
 KINDS = [("fp_r0.2_init", "FP"), ("wa_r0.2_init_kd", "BNN separate"), ("wa_r0.2_product_init_kd", "BNN product")]
 def r(kind, tag): return rows[f"{kind}_every{tag}"]
+def train_acc(kind, tag):  # train accuracy of the last epoch, from the run's log
+    last = [l for l in open(D + f"{kind}_every{tag}.log") if l.startswith("epoch ")][-1]
+    return float(last.split("| train ")[1].split()[0])
 def refreshes(x): return sum(1 for e in x["drift"] if "kept" in e)
 def maxcos(x): return sum((e["orth_U"] + e["orth_V"]) / 2 for e in x["drift"]) / len(x["drift"])  # average drift
 def binchange(x):
@@ -37,15 +40,21 @@ xt = [l for _, l, _ in EVERY]
 for ax, (kind, name) in zip(axes, KINDS):
     final = [r(kind, t)["final"] for t, _, _ in EVERY]
     best = [r(kind, t)["best"] for t, _, _ in EVERY]
-    xt_, final, best = xt[::-1], final[::-1], best[::-1]  # shortest interval (most often) on the left
-    ax.plot(xt_, final, "o-", label="final")
-    ax.plot(xt_, best, "s--", alpha=0.6, label="best")
+    train = [train_acc(kind, t) for t, _, _ in EVERY]
+    xt_, final, best, train = xt[::-1], final[::-1], best[::-1], train[::-1]  # most often on the left
+    ax.plot(xt_, train, "^-", color="tab:green", label="train (final)")
+    ax.plot(xt_, final, "o-", color="tab:blue", label="test (final)")
+    ax.plot(xt_, best, "s--", color="tab:orange", alpha=0.6, label="test (best)")
     ax.axhline(final[-1], color="grey", lw=0.8, ls=":")
     for i, v in enumerate(final):
-        ax.annotate(f"{v:.2f}", (i, v), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8)
-    ax.set_title(f"{name} 0.2x: test accuracy vs refresh frequency")
+        ax.annotate(f"{v:.2f}", (i, v), textcoords="offset points", xytext=(0, -13), ha="center", fontsize=8)
+    for i, v in enumerate(train):
+        ax.annotate(f"{v:.2f}", (i, v), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=8,
+                    color="tab:green")
+    ax.set_ylim(min(final) - 4, max(train) + 3)
+    ax.set_title(f"{name} 0.2x: train / test accuracy")
     ax.set_xlabel("refresh every (left = most often, right = never)")
-    ax.set_ylabel("test accuracy (%)")
+    ax.set_ylabel("accuracy (%)")
     ax.grid(alpha=0.3); ax.legend(fontsize=8)
 fig.tight_layout(); fig.savefig(D + "refresh_accuracy.png", dpi=130)
 print("saved", D + "refresh_accuracy.png", file=sys.stderr)

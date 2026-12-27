@@ -28,7 +28,7 @@ from distill import BlockOutputs, feature_loss, kd_loss, load_teacher
 from exits import costs_up_to_exits, early_exit_table
 from littlebit import conv_bits_per_weight
 from lowrank import (factor_stats, fit_binary_factors, init_from_checkpoint, lowrank_params, rank_scales,
-                     recalibrate_bn, svd_refresh)
+                     recalibrate_bn, svd_refresh, balance_refresh, ortho_refresh, orth_penalty, riemannian_grads, rbnn_refresh)
 from model import ResNet18
 
 parser = argparse.ArgumentParser()
@@ -85,15 +85,32 @@ parser.add_argument("--svd_refresh_every", type=int, default=0,
                     help="every N epochs do --refresh (like the FedHM server's re-split); 0 = never")
 parser.add_argument("--svd_refresh_every_steps", type=int, default=0,
                     help="every N training steps do --refresh instead (391 steps = 1 epoch at batch 128); 0 = never")
-parser.add_argument("--refresh", choices=["svd_and_adam", "svd_only", "adam_only"], default="svd_and_adam",
+parser.add_argument("--refresh", choices=["svd_and_adam", "svd_only", "adam_only", "balance_and_adam", "balance_only", "ortho_and_adam",
+                             "rbnn_and_adam"],
+                    default="svd_and_adam",
                     help="svd_and_adam = re-split V@U by SVD and reset U,V's Adam state; svd_only = keep Adam state; "
-                         "adam_only = no SVD, only reset U,V's Adam state (to separate the two effects)")
+                         "adam_only = no SVD, only reset U,V's Adam state (to separate the two effects); "
+                         "balance_and_adam / balance_only = rescale each component so |v_k| = |u_k| (no rotation, "
+                         "binary weights unchanged in both modes), with / without the Adam reset; "
+                         "rbnn_and_adam = SVD, then rotate U, V towards their signs (lowrank.rbnn_refresh, separate mode)")
 parser.add_argument("--keep_residual", action="store_true",
                     help="keep the components the SVD dropped (frozen), so every refresh re-picks the top r from "
                          "V@U + dropped part, instead of only re-splitting V@U (lowrank.py)")
 parser.add_argument("--factor_stats_every", type=int, default=0,
                     help="N > 0: also measure the U, V drift (lowrank.factor_stats) every N training steps; it is "
                          "always measured once per epoch, just before the refresh")
+parser.add_argument("--orth_penalty", type=float, default=0.0,
+                    help="weight of lowrank.orth_penalty (squared cosine between components of U and of V) in the loss")
+parser.add_argument("--refresh_until_epoch", type=int, default=0,
+                    help="N > 0: refresh only during the first N epochs, then never again; 0 = the whole run")
+parser.add_argument("--refresh_warmup", type=int, default=0,
+                    help="N > 0: after each refresh, ramp the learning rate from ~0 back to normal over N steps "
+                         "(ReLoRA), so the optimizer restarting from zero memory does not take full-size steps")
+parser.add_argument("--adam_keep", type=float, default=0.0,
+                    help="at a refresh, keep this fraction of U, V's Adam memory (largest |momentum| entries, e.g. "
+                         "0.01) and zero the rest, instead of wiping all of it (ReLoRA); use with --refresh_warmup")
+parser.add_argument("--riemannian", action="store_true",
+                    help="scale U, V's gradients by the other factor's inverse r x r Gram (lowrank.riemannian_grads)")
 parser.add_argument("--recal_bn", action="store_true",
                     help="after each refresh, recompute BatchNorm running stats on 50 training batches")
 parser.add_argument("--conv_bpw", type=float, default=0,
@@ -218,6 +235,7 @@ def autocast():
 
 drift = []      # lowrank.factor_stats, one entry per measurement; saved in the results line
 step = 0        # training steps so far
+last_refresh = None  # step of the last refresh (for --refresh_warmup)
 refreshes = []  # the refreshes of the current epoch: what each changed ({} for adam_only), for the epoch line
 steps_per_epoch = -(-len(train_loader) // args.batch_size)
 refresh_steps = args.svd_refresh_every_steps or args.svd_refresh_every * steps_per_epoch  # 0 = never
@@ -233,19 +251,31 @@ def log_drift(epoch):
 
 def refresh(epoch):
     """--refresh on every LowRankConv (lowrank.svd_refresh), right after measuring the drift it undoes."""
+    global last_refresh
+    last_refresh = step
     log_drift(epoch)
     if args.refresh == "adam_only":
         params = lowrank_params(model)
         refreshes.append({})
     else:
-        params, changed = svd_refresh(model)
+        fn = {"balance": balance_refresh, "ortho": ortho_refresh, "rbnn": rbnn_refresh}.get(args.refresh.split("_")[0],
+                                                                                        svd_refresh)
+        params, changed = fn(model)
         if drift:
             drift[-1].update(changed)  # what the refresh changed, next to the drift it undid
         refreshes.append(changed)
         log_wandb("refresh", changed)
-    if args.refresh != "svd_only":
+    if args.refresh not in ("svd_only", "balance_only"):
         for p in params:
-            optimizer.state.pop(p, None)  # forget U, V's Adam state (momentum and step size)
+            st = optimizer.state.get(p, {})
+            if args.adam_keep and "exp_avg" in st:  # ReLoRA: keep the largest few % of Adam's memory, zero the rest
+                m = st["exp_avg"]
+                k = max(1, int(args.adam_keep * m.numel()))
+                keep = m.abs() >= m.abs().flatten().topk(k).values[-1]  # same entries for both moments
+                st["exp_avg"].mul_(keep)
+                st["exp_avg_sq"].mul_(keep)
+            else:
+                optimizer.state.pop(p, None)  # forget U, V's Adam state (momentum and step size)
     if args.bin_style == "plus_minus_one":
         clip_latent_weights(model)
 
@@ -267,15 +297,25 @@ def train_one_epoch(epoch):
             loss = losses[-1] + args.exit_weight * sum(losses[:-1])  # the sum is 0 without --exits
             if args.kd_inter:
                 loss = loss + args.kd_inter * feature_loss(student_blocks, teacher_blocks)
+            if args.orth_penalty:
+                loss = loss + args.orth_penalty * orth_penalty(model)
             if args.rank_l1:
                 loss = loss + args.rank_l1 * sum(s.abs().sum() for s in rank_scales(model))
         optimizer.zero_grad()
         loss.backward()
+        if args.riemannian:
+            riemannian_grads(model)
+        # --refresh_warmup: LR factor (k+1)/N for the k-th step after a refresh, then 1
+        warm = min(1.0, (step - last_refresh + 1) / args.refresh_warmup) if args.refresh_warmup and last_refresh is not None else 1.0
+        for g in optimizer.param_groups:
+            g["lr"] *= warm
         optimizer.step()
+        for g in optimizer.param_groups:
+            g["lr"] /= warm  # put it back, the cosine schedule works on the normal LR
         if args.bin_style == "plus_minus_one":
             clip_latent_weights(model)  # no-op unless the model has binary convs
         step += 1
-        if refresh_steps and step % refresh_steps == 0:
+        if refresh_steps and step % refresh_steps == 0 and (not args.refresh_until_epoch or epoch <= args.refresh_until_epoch):
             refresh(epoch)  # also logs the drift
         elif args.factor_stats_every and step % args.factor_stats_every == 0:
             log_drift(epoch)

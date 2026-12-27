@@ -1,0 +1,168 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\topr}{\operatorname{top}_r}
+\newcommand{\sign}{\operatorname{sign}}
+\newcommand{\rank}{\operatorname{rank}}
+
+\title{SVD Refresh for Low-Rank Convolutions}
+\author{Krithik}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Setup: a 3$\times$3 convolution}
+
+A conv layer has input $x \in \R^{C_\mathrm{in} \times H \times W}$ and weight
+$\mathcal{W} \in \R^{C_\mathrm{out} \times C_\mathrm{in} \times 3 \times 3}$ (no bias, stride $s$, zero padding 1).
+Its output is
+\begin{equation}
+  y[o,h,w] \;=\; \sum_{i=1}^{C_\mathrm{in}} \sum_{a=0}^{2} \sum_{b=0}^{2}
+  \mathcal{W}[o,i,a,b]\; x[i,\; sh+a-1,\; sw+b-1],
+  \label{eq:conv}
+\end{equation}
+where $o$ is the output channel, $i$ the input channel, $(a,b)$ the position inside the $3\times3$ kernel
+(row, column), and $(h,w)$ the output position. Entries of $x$ outside the image are $0$ (padding).
+
+\section{The weight as a matrix}
+
+We rearrange the same numbers of $\mathcal{W}$ into a matrix $M \in \R^{3C_\mathrm{out} \times 3C_\mathrm{in}}$:
+rows are indexed by the pair (output channel, kernel row) and columns by (input channel, kernel column),
+\begin{equation}
+  M[(o,a),\,(i,b)] \;=\; \mathcal{W}[o,i,a,b].
+  \label{eq:reshape}
+\end{equation}
+This only reorders entries (no number is changed, added or lost), so $\mathcal{W}$ and $M$ are the same weight
+written two ways, and we can go back and forth exactly.
+(In the code this is \texttt{kernel\_split}, the default.)
+
+\section{Low-rank factors are two convolutions, exactly}
+
+Let $r$ be the rank ($r = \text{ratio} \times C_\mathrm{out}$, e.g.\ ratio $0.2$). Suppose the matrix is a product
+\begin{equation}
+  M = VU, \qquad V \in \R^{3C_\mathrm{out} \times r}, \quad U \in \R^{r \times 3C_\mathrm{in}},
+\end{equation}
+i.e.\ $\mathcal{W}[o,i,a,b] = \sum_{k=1}^{r} V[(o,a),k]\, U[k,(i,b)]$. Putting this into \eqref{eq:conv} and
+regrouping the sums:
+\begin{align}
+  z[k,h',w] &= \sum_{i}\sum_{b} U[k,(i,b)]\; x[i,\; h',\; sw+b-1]
+            && \text{(a $1\times3$ conv, $C_\mathrm{in}\to r$, stride $(1,s)$)} \\
+  y[o,h,w]  &= \sum_{k}\sum_{a} V[(o,a),k]\; z[k,\; sh+a-1,\; w]
+            && \text{(a $3\times1$ conv, $r\to C_\mathrm{out}$, stride $(s,1)$)}
+\end{align}
+This is an identity, not an approximation: for \emph{any} $V,U$, running the two small convs gives exactly the
+output of the $3\times3$ conv with weight $M = VU$. So the layer's output depends on $V$ and $U$ only through
+their product $VU$. Everything below is stated for the matrix $M$, and by \eqref{eq:reshape} it holds for the
+convolution exactly.
+
+\section{Notation}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Symbol & Meaning \\
+\midrule
+$M_0$ & weight of this layer in the trained full-precision model (\texttt{fp\_1x}), reshaped as in \eqref{eq:reshape} \\
+$\topr(T)$ & best rank-$r$ approximation of a matrix $T$ (keep its $r$ largest singular values) \\
+$V_0,\,U_0$ & factors at initialization: $V_0U_0 = \topr(M_0)$ \\
+$R_0$ & the part of $M_0$ that is dropped: $R_0 = M_0 - V_0U_0$ \\
+$V,\,U$ & the factors at some later point in training (updated by the optimizer) \\
+$R$ & the stored dropped part: $R = R_0$ (frozen) with \texttt{--keep\_residual}, otherwise $R = 0$ \\
+$V',\,U',\,R'$ & the factors and dropped part right after a refresh \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$\topr$ is computed with the SVD: if $T = P\,\Sigma\,Q^\top$ with singular values
+$\sigma_1 \ge \sigma_2 \ge \dots$, then $\topr(T) = P_r \Sigma_r Q_r^\top$ (first $r$ columns / values).
+We always split it as
+\begin{equation}
+  V = P_r\, \Sigma_r^{1/2}, \qquad U = \Sigma_r^{1/2}\, Q_r^\top .
+  \label{eq:split}
+\end{equation}
+$R$ is never trained and never used in the forward pass; it is only a record of what was dropped.
+
+\section{Initialization and training}
+
+\begin{equation}
+  M_0 = V_0 U_0 + R_0, \qquad V_0U_0 = \topr(M_0).
+\end{equation}
+During training only $V$ and $U$ change ($V_0 \to V$, $U_0 \to U$); the layer computes the conv with weight $VU$.
+
+\section{The refresh}
+
+Every $k$ steps, for every low-rank layer:
+\begin{align}
+  T  &= VU + R                && \text{(current total weight)} \label{eq:T}\\
+  V'U' &= \topr(T)            && \text{(re-split, using \eqref{eq:split})} \label{eq:new}\\
+  R' &= T - V'U'              && \text{(what is dropped now)} \label{eq:R}
+\end{align}
+The optimizer state of $V,U$ is reset (it belongs to the old factors), and BatchNorm statistics are
+recomputed at the end of the epoch.
+
+\begin{proposition}[Nothing is lost]
+  $V'U' + R' = VU + R$.
+\end{proposition}
+\begin{proof}
+  From \eqref{eq:R}, $V'U' + R' = V'U' + (T - V'U') = T = VU + R$ by \eqref{eq:T}.
+\end{proof}
+So a refresh only moves components between the trained part $V'U'$ and the stored part $R'$. With $R \neq 0$,
+a dropped component that is now stronger than a kept one swaps back in, and the layer's weight $V'U'$ changes.
+
+\begin{proposition}[Without $R$, the weight does not change]
+  If $R = 0$, then $V'U' = VU$, so (Section 3) the layer's output is unchanged by the refresh.
+\end{proposition}
+\begin{proof}
+  $VU$ is a product through $r$ columns, so $\rank(VU) \le r$. The best rank-$r$ approximation of a matrix of
+  rank at most $r$ is the matrix itself, so $V'U' = \topr(VU) = VU$ (and $R' = 0$).
+\end{proof}
+
+What \emph{does} change is the split. For any invertible $A \in \R^{r\times r}$,
+\begin{equation}
+  VU = (VA)(A^{-1}U),
+\end{equation}
+so many pairs give the same product. Training drifts to some arbitrary pair; the refresh picks the pair
+\eqref{eq:split}, for which
+\begin{equation}
+  V'^\top V' = U'U'^\top = \Sigma_r \quad (\text{diagonal}),
+\end{equation}
+i.e.\ the columns of $V'$ are orthogonal, the rows of $U'$ are orthogonal, and both factors have the same
+scale (balanced). This is the ``orthogonality'' that the drift graph measures: it is exactly $0$ right after a
+refresh and grows during training. (Note $UU^\top = \Sigma_r$, not $I$; it becomes $I$ only after normalizing
+each row.)
+
+\section{Binary networks: separate vs product}
+
+The binary layer uses the signs of the factors, and the two options react differently to a refresh. With
+$R = 0$, the refresh is $V' = VA$, $U' = A^{-1}U$ for some invertible $A$ (it keeps $V'U' = VU$).
+
+\paragraph{Separate} (binary weight $\sign(V)\,\sign(U)$, two binary convs):
+\begin{equation}
+  \sign(V')\,\sign(U') = \sign(VA)\,\sign(A^{-1}U) \;\neq\; \sign(V)\,\sign(U) \quad \text{in general,}
+\end{equation}
+because $\sign$ does not commute with mixing by $A$. So a refresh changes the binary weights that were learned
+(in our runs, by $\approx 0.5$--$1.0$ in relative norm per refresh), and accuracy drops.
+
+\paragraph{Product} (binary weight $\sign(VU)$, one binary $3\times3$ conv):
+\begin{equation}
+  \sign(V'U') = \sign(VU),
+\end{equation}
+since $V'U' = VU$. The binary weight is untouched; the refresh only re-balances the latent real-valued $V,U$
+that training updates.
+
+\section{What was run}
+
+All refresh runs so far used $R = 0$ (no \texttt{--keep\_residual}), so they test
+Proposition 2: FP output unchanged, separate BNN binary weights changed, product BNN binary weights unchanged.
+Runs with $R = R_0$ kept are the next experiment.
+
+\end{document}

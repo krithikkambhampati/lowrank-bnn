@@ -186,6 +186,116 @@ def svd_refresh(model):
     return refreshed, {"binary_change": mean(binary_change), "kept": mean(kept)}
 
 
+@torch.no_grad()
+def balance_refresh(model):
+    """Balance-only refresh (--refresh balance_and_adam / balance_only): rescale each rank component k by a positive
+    number, v_k <- d_k v_k, u_k <- u_k / d_k with d_k = sqrt(|u_k| / |v_k|), so that |v_k| = |u_k|.
+
+    Unlike svd_refresh this does not rotate or mix components. Since d_k > 0 it keeps V @ U, sign(V @ U) and
+    sign(V) @ sign(U) all exactly the same (lowrank refresh proof, Theorem 2), so the binary network is unchanged in
+    both modes. It undoes the drift in 'balance' (per component) but not in orthogonality.
+    Returns the same (params, changed) as svd_refresh.
+    """
+    refreshed, binary_change, kept = [], [], []
+    for m in model.modules():
+        if isinstance(m, LowRankConv):
+            old_binary = m.V.sign() @ m.U.sign()
+            nv, nu = m.V.norm(dim=0), m.U.norm(dim=1)                 # (r,) column norms of V, row norms of U
+            d = (nu / nv.clamp_min(1e-12)).sqrt().clamp(1e-6, 1e6)    # positive, so no sign changes
+            m.V.mul_(d[None, :])
+            m.U.div_(d[:, None])
+            new_binary = m.V.sign() @ m.U.sign()
+            binary_change.append(((new_binary - old_binary).norm() / old_binary.norm().clamp_min(1e-12)).item())
+            kept.append(1.0)
+            refreshed += [m.U, m.V]
+    return refreshed, {"binary_change": mean(binary_change), "kept": mean(kept)}
+
+
+@torch.no_grad()
+def ortho_refresh(model):
+    """Orthogonalize-only refresh (--refresh ortho_and_adam): SVD of V @ U (float64, so no rounding sign flips),
+    then V = P (orthonormal columns), U = S Q^T. V @ U is unchanged and the components are orthogonal, like
+    svd_refresh, but they are NOT balanced: all the scale sits on U. Separates "orthogonal" from "balanced".
+    Returns the same (params, changed) as svd_refresh.
+    """
+    refreshed, binary_change, kept = [], [], []
+    for m in model.modules():
+        if isinstance(m, LowRankConv):
+            old_binary = m.V.sign() @ m.U.sign()
+            r = m.rank
+            P, S, Qt = torch.linalg.svd((m.V.double() @ m.U.double()), full_matrices=False)
+            m.V.copy_(P[:, :r].to(m.V.dtype))
+            m.U.copy_((S[:r, None] * Qt[:r]).to(m.U.dtype))
+            new_binary = m.V.sign() @ m.U.sign()
+            binary_change.append(((new_binary - old_binary).norm() / old_binary.norm().clamp_min(1e-12)).item())
+            kept.append(1.0)
+            refreshed += [m.U, m.V]
+    return refreshed, {"binary_change": mean(binary_change), "kept": mean(kept)}
+
+
+@torch.no_grad()
+def rbnn_refresh(model, iters=10):
+    """--refresh rbnn_and_adam (idea from RBNN, Lin et al. 2020, who rotate weights towards their signs): first the
+    normal svd_refresh, then turn both factors by the same r x r rotation A:  V <- V A,  U <- A^T U.
+
+    A rotation keeps V @ U exactly and keeps V^T V = U U^T (still balanced). Out of all rotations it picks the one
+    where V and U are closest to their own signs, i.e. the largest sum|V A| + sum|A^T U| (for a fixed size, a larger
+    sum of |entries| means sign(.) times one scale fits better). So separate mode gets a split chosen for the binary
+    network instead of the plain SVD split.
+    Found by alternating `iters` times:  B = signs at the current A,  then A = best rotation for those B
+    (maximise trace(A^T M) with M = V^T sign(V A) + U sign(A^T U)^T, answer A = P Q^T from svd(M) = P S Q^T).
+    Returns the same (params, changed) as svd_refresh, with binary_change measured after the rotation.
+    """
+    old = {m: m.V.sign() @ m.U.sign() for m in model.modules() if isinstance(m, LowRankConv)}
+    params, changed = svd_refresh(model)
+    binary_change = []
+    for m, old_binary in old.items():
+        V, U = m.V.double(), m.U.double()
+        A = torch.eye(m.rank, dtype=V.dtype, device=V.device)
+        for _ in range(iters):
+            P, _, Qt = torch.linalg.svd(V.T @ (V @ A).sign() + U @ (A.T @ U).sign().T)
+            A = P @ Qt
+        m.V.copy_((V @ A).to(m.V.dtype))
+        m.U.copy_((A.T @ U).to(m.U.dtype))
+        new_binary = m.V.sign() @ m.U.sign()
+        binary_change.append(((new_binary - old_binary).norm() / old_binary.norm().clamp_min(1e-12)).item())
+    changed["binary_change"] = mean(binary_change)
+    return params, changed
+
+
+def orth_penalty(model):
+    """--orth_penalty: mean over low-rank layers of the squared cosine between different components,
+    for U's rows and V's columns (0 = orthogonal). Scale-free, so it does not push U, V to be small or balanced.
+    Pushes training to keep the components orthogonal gradually, instead of a refresh rotating them at once.
+    """
+    terms = []
+    for m in model.modules():
+        if isinstance(m, LowRankConv) and m.rank > 1:
+            for A in (m.U.float(), m.V.float().T):              # rows = components
+                A = A / A.norm(dim=1, keepdim=True).clamp_min(1e-8)
+                G = A @ A.T
+                off = G - torch.diag(torch.diagonal(G))
+                terms.append((off ** 2).sum() / (m.rank * (m.rank - 1)))
+    return torch.stack(terms).mean() if terms else torch.zeros(())
+
+
+@torch.no_grad()
+def riemannian_grads(model):
+    """--riemannian (Riemannian preconditioned LoRA, Zhang & Pilanci 2024): before the optimizer step, scale
+    grad_V <- grad_V (U U^T)^-1 and grad_U <- (V^T V)^-1 grad_U (r x r matrices, tiny). With plain gradient steps the
+    change of V @ U then no longer depends on how V @ U is split between V and U, so there is less split drift to
+    undo with a refresh. (With Adam this holds only roughly, Adam rescales every entry after this.)
+    """
+    for m in model.modules():
+        if isinstance(m, LowRankConv) and m.U.grad is not None:
+            eye = torch.eye(m.rank, device=m.U.device)
+            gram_u, gram_v = m.U @ m.U.T, m.V.T @ m.V                  # (r, r) each
+            gram_u += 1e-4 * gram_u.diagonal().mean() * eye             # small damping so the inverse is safe
+            gram_v += 1e-4 * gram_v.diagonal().mean() * eye
+            m.V.grad.copy_(m.V.grad @ torch.linalg.inv(gram_u))
+            m.U.grad.copy_(torch.linalg.inv(gram_v) @ m.U.grad)
+
+
 def mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
 

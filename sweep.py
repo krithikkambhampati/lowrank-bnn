@@ -160,6 +160,60 @@ STAGES = {
                                ("200s", " --svd_refresh_every_steps 200 --recal_bn"),
                                ("1ep", " --svd_refresh_every 1 --recal_bn"), ("5ep", " --svd_refresh_every 5 --recal_bn"),
                                ("25ep", " --svd_refresh_every 25 --recal_bn")]}),
+    24: ("stage 23's best (product, refresh every 50 steps) trained for 400 epochs instead of 200",
+         {"wa_r0.2_product_init_kd_every50s_400ep": f"{bnn('0.2')} --lowrank_bin product {KD} {ADAM} {INIT} "
+                                                    "--factor_stats_every 50 --svd_refresh_every_steps 50 --recal_bn "
+                                                    "--epochs 400"}),
+    30: ("sami: why refresh helps product and hurts separate (0.2x, refresh every 50 steps). balance = rescale each "
+         "component so |v_k| = |u_k|, no rotation, binary weights unchanged in both modes; seed 1 repeats stage 21/23",
+         {**{f"wa_r0.2{mode}_init_kd_balance50s": f"{bnn('0.2')}{flag} {KD} {ADAM} {INIT} --factor_stats_every 50 "
+                                                  "--svd_refresh_every_steps 50 --refresh balance_and_adam --recal_bn"
+             for mode, flag in [("", ""), ("_product", " --lowrank_bin product")]},
+          **{f"wa_r0.2_product_init_kd_every{tag}_seed1": f"{bnn('0.2')} --lowrank_bin product {KD} {ADAM} {INIT} "
+                                                         f"--factor_stats_every 50 --seed 1{refresh}"
+             for tag, refresh in [("_never", ""), ("50s", " --svd_refresh_every_steps 50 --recal_bn")]},
+          **{f"fp_r0.2_init_adam_every{tag}": f"--ratio 0.2 {INIT} {ADAM} --factor_stats_every 50{refresh}"
+             for tag, refresh in [("_never", ""), ("50s", " --svd_refresh_every_steps 50 --recal_bn")]}}),
+    31: ("sami: what in the SVD refresh helps product, and can separate get it without the sign scramble (0.2x)",
+         {"wa_r0.2_product_init_kd_ortho50s": f"{bnn('0.2')} --lowrank_bin product {KD} {ADAM} {INIT} "
+                                              "--factor_stats_every 50 --svd_refresh_every_steps 50 --refresh ortho_and_adam --recal_bn",
+          **{f"wa_r0.2_product_init_kd_sgd_every{tag}": f"{bnn('0.2')} --lowrank_bin product {KD} {INIT} "
+                                                       f"--optimizer sgd --lr 0.1 --weight_decay 0 --factor_stats_every 50{refresh}"
+             for tag, refresh in [("_never", ""), ("50s", " --svd_refresh_every_steps 50 --recal_bn")]},
+          **{f"wa_r0.2{mode}_init_kd_orthpen{lam}": f"{bnn('0.2')}{flag} {KD} {ADAM} {INIT} --factor_stats_every 50 "
+                                                   f"--orth_penalty {lam}"
+             for mode, flag, lam in [("", "", "1"), ("", "", "10"), ("_product", " --lowrank_bin product", "10")]},
+          "wa_r0.2_init_kd_every50s_until10": f"{bnn('0.2')} {KD} {ADAM} {INIT} --factor_stats_every 50 "
+                                              "--svd_refresh_every_steps 50 --refresh_until_epoch 10 --recal_bn"}),
+    33: ("product only (0.2x, same recipe as stage 23): full-rank BNN baselines (same deployed size as product), "
+         "then mixes of refresh timing, orth penalty, keeping 1% of Adam state + LR warm-up after refresh (ReLoRA), Riemannian grads",
+         {"wa_1x_kd": f"{bnn('1.0')} {KD} {ADAM}",
+          "wa_1x_init_kd": f"{bnn('1.0')} {INIT} {KD} {ADAM}",
+          **{f"wa_r0.2_product_init_kd_{tag}": f"{bnn('0.2')} --lowrank_bin product {KD} {ADAM} {INIT} "
+                                               f"--factor_stats_every 50 {flags}"
+             for tag, flags in [
+                 ("every50s_until10", "--svd_refresh_every_steps 50 --recal_bn --refresh_until_epoch 10"),
+                 ("every50s_until50", "--svd_refresh_every_steps 50 --recal_bn --refresh_until_epoch 50"),
+                 ("every200s_keep1_warm100", "--svd_refresh_every_steps 200 --recal_bn --adam_keep 0.01 "
+                                             "--refresh_warmup 100"),
+                 ("every200s_warm100", "--svd_refresh_every_steps 200 --recal_bn --refresh_warmup 100"),
+                 ("orthpen10_every50s", "--orth_penalty 10 --svd_refresh_every_steps 50 --recal_bn"),
+                 ("orthpen10_seed1", "--orth_penalty 10 --seed 1"),
+                 ("riem", "--riemannian"),
+                 ("riem_every50s", "--riemannian --svd_refresh_every_steps 50 --recal_bn")]}}),
+    34: ("separate 0.2x: RBNN-style refresh (SVD, then rotate U, V towards their signs; lowrank.rbnn_refresh). "
+         "Compare: no refresh 60.96, plain SVD every 50 steps 58.05, until epoch 10 62.12, staged 69.60",
+         {**{f"wa_r0.2_init_kd_rbnn{tag}": f"{bnn('0.2')} {KD} {ADAM} {INIT} --factor_stats_every 50 "
+                                          f"--refresh rbnn_and_adam --recal_bn {flags}"
+             for tag, flags in [("50s", "--svd_refresh_every_steps 50"),
+                                ("50s_until10", "--svd_refresh_every_steps 50 --refresh_until_epoch 10"),
+                                ("1ep", "--svd_refresh_every 1")]},
+          # staged: step 1 (binary weights, 200 ep) is re-run under a new name because the old w_r0.2_init_kd.pt
+          # is gone; step 2 waits for it (sweep.py starts a run only once the checkpoints it needs exist)
+          "w_r0.2_init_kd_rerun": f"{w_only('0.2')} {INIT} {KD} {ADAM}",
+          "wa_r0.2_staged_kd_rbnn50s_until10": f"{bnn('0.2')} --init_from {ckpt('w_r0.2_init_kd_rerun')} {KD} {ADAM} "
+                                               "--factor_stats_every 50 --refresh rbnn_and_adam --recal_bn "
+                                               "--svd_refresh_every_steps 50 --refresh_until_epoch 10"}),
     22: ("queued, not run yet: product-mode refresh (does not flip signs) +- residual, with its no-refresh baseline",
          {**{f"wa_r{r}_product_init_kd": f"{bnn(r)} --lowrank_bin product {INIT} {KD} {ADAM}" for r in ["0.2", "0.8"]},
           **{f"wa_r{r}_product_init_kd_refresh{k}{tag}": f"{bnn(r)} --lowrank_bin product {INIT} {KD} "
