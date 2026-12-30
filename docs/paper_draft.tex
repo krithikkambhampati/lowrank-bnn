@@ -1,0 +1,832 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Cin}{C_{\mathrm{in}}}
+\newcommand{\Cout}{C_{\mathrm{out}}}
+\newcommand{\rank}{\operatorname{rank}}
+\newcommand{\vect}{\operatorname{vec}}
+\newcommand{\dimsof}[2]{\underbrace{#1}_{#2}}
+
+% colours: patterns, recipes, strengths, data
+\definecolor{pat}{RGB}{46,110,180}
+\definecolor{rec}{RGB}{214,120,40}
+\definecolor{str}{RGB}{90,90,90}
+\definecolor{dat}{RGB}{70,150,100}
+
+% \block{x}{y}{width}{height}{colour}{label}: a matrix drawn as a box, (x,y) = lower left corner
+\newcommand{\block}[6]{%
+  \draw[fill=#5!18,draw=#5,thick] (#1,#2) rectangle ++(#3,#4);
+  \node at ({#1+#3/2},{#2+#4/2}) {#6};}
+% \cells{x}{y}{columns}{rows}{colour}{shade}: a matrix drawn cell by cell, (x,y) = lower left corner
+\newcommand{\cells}[6]{%
+  \fill[#5!#6] (#1,#2) rectangle ++(#3,#4);
+  \draw[#5,thin] (#1,#2) grid ++(#3,#4);
+  \draw[#5,thick] (#1,#2) rectangle ++(#3,#4);}
+% a row / a column inside a written-out matrix
+\newcommand{\rowof}[1]{\rule[-1.1ex]{0pt}{3.6ex}\text{---}\;#1\;\text{---}}
+\newcommand{\colof}[1]{\begin{matrix}|\\#1\\|\end{matrix}}
+
+\title{paper draft}
+% \author{Likhit Bhogadi}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+% contents page for the working draft; delete these two lines to remove it
+\tableofcontents
+\newpage
+
+\section{Introduction}
+
+%======================================================================
+% Working version, kept in full on purpose: background, math and notation that later sections build on.
+% To be shortened or moved to the appendix for the final paper.
+\section{Background: Low-Rank Convolutions via the SVD}
+\label{sec:background}
+
+We replace a $3\times3$ convolution by two cheaper ones, obtained from the SVD of its weight. This section builds that up
+from one idea:
+\begin{quote}
+\emph{The SVD writes every row of a matrix as a mix of the same few shared patterns.}
+\end{quote}
+Section~\ref{sec:svd} explains the idea for a plain matrix. Section~\ref{sec:feature} applies it to a feature map,
+where a row is a channel. Section~\ref{sec:conv} applies it to a convolution weight, where a row is a filter; this is
+what we do. Section~\ref{sec:cost} counts the multiplications saved.
+
+\subsection{Notation}
+\label{sec:notation}
+
+Vectors are columns; a transposed vector is a row. The symbols below are used throughout.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Symbol & Dims & Meaning \\
+\midrule
+$\Cin,\ \Cout$ & & input and output channels of a convolution \\
+$X$ & $\Cin\times h\times w$ & input feature map \\
+$\mathcal W$ & $\Cout\times\Cin\times3\times3$ & convolution weight \\
+$M$ & $\Cout\times9\Cin$ & $\mathcal W$ as a matrix, one filter per row \\
+$A$ & $m\times n$ & a generic matrix; $A_{j,:}$ is its row $j$ \\
+\midrule
+$P,\ \Sigma,\ Q^\top$ & $m\times m,\ m\times n,\ n\times n$ & SVD factors: recipes, strengths, patterns \\
+$p_k,\ q_k$ & $m\times1,\ n\times1$ & $k$-th column of $P$ and of $Q$ \\
+$\sigma_k$ & number & $k$-th strength (singular value), $\sigma_1\ge\sigma_2\ge\cdots\ge0$ \\
+$B_k$ & $h\times w$ or $\Cin\times3\times3$ & pattern $q_k^\top$ folded into a basis image or basis filter \\
+\midrule
+$r$ & number & rank: how many patterns are kept \\
+$\rho$ & number & rank ratio, $r=\rho\,\Cout$ (rounded) \\
+$A_r,\ M_r$ & as $A$, $M$ & best rank-$r$ approximation \\
+$V$ & $\Cout\times r$ & kept recipes, $P_r\Sigma_r^{1/2}$; the $1\times1$ convolution \\
+$U$ & $r\times9\Cin$ & kept patterns, $\Sigma_r^{1/2}Q_r^\top$; the $3\times3$ convolution \\
+\midrule
+$\tilde x$ & $9\Cin\times1$ & flattened $3\times3$ input patch at one position \\
+$z,\ y$ & $r\times1,\ \Cout\times1$ & middle and output channels at one position \\
+$H\times W,\ H'\times W'$ & & input and output size of a convolution \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================================
+\subsection{The SVD: every row is a mix of shared patterns}
+\label{sec:svd}
+
+\subsubsection{Convention: vectors are columns}
+
+Every vector in this paper is a \textbf{column} (vertical). Its transpose is a \textbf{row} (horizontal). For a vector $q$ of
+length $n$:
+\[
+  \dimsof{q}{n\times1}=\begin{bmatrix}q[1]\\q[2]\\\vdots\\q[n]\end{bmatrix}
+  \qquad\text{and}\qquad
+  \dimsof{q^\top}{1\times n}=\begin{bmatrix}q[1]&q[2]&\cdots&q[n]\end{bmatrix}.
+\]
+So $q_k$ is the $k$-th vector standing up, and $q_k^\top$ is the same vector lying down as a row. A column times a row,
+$p\,q^\top$, is a full matrix: $(m\times1)(1\times n)=m\times n$. We write $A_{j,:}$ for row $j$ of a matrix $A$; it is
+already a row, of size $1\times n$.
+
+\subsubsection{The three matrices}
+
+Take any matrix $A \in \R^{m\times n}$ and read it as $m$ rows of $n$ numbers each. Its SVD is
+\begin{equation}
+  \dimsof{A}{m\times n} \;=\; \dimsof{P}{m\times m}\;\dimsof{\Sigma}{m\times n}\;\dimsof{Q^\top}{n\times n}.
+  \label{eq:svd}
+\end{equation}
+Written out, with each row of $A$ and each row of $Q^\top$ drawn as a line:
+\[
+  \dimsof{\begin{bmatrix}\rowof{A_{1,:}}\\\rowof{A_{2,:}}\\\vdots\\\rowof{A_{m,:}}\end{bmatrix}}{A:\;m\times n}
+  =
+  \dimsof{\color{rec}\begin{bmatrix}P_{11}&P_{12}&\cdots&P_{1m}\\P_{21}&P_{22}&\cdots&P_{2m}\\
+    \vdots&\vdots&&\vdots\\P_{m1}&P_{m2}&\cdots&P_{mm}\end{bmatrix}}{P:\;m\times m}
+  \dimsof{\color{str}\begin{bmatrix}\sigma_1&&&&0&\cdots&0\\&\sigma_2&&&0&\cdots&0\\
+    &&\ddots&&\vdots&&\vdots\\&&&\sigma_m&0&\cdots&0\end{bmatrix}}{\Sigma:\;m\times n\ \text{(drawn for }m<n)}
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{q_1^\top}\\\rowof{q_2^\top}\\\vdots\\\rowof{q_n^\top}\end{bmatrix}}{Q^\top:\;n\times n}
+\]
+The vectors $q_1,\dots,q_n$ are the \emph{columns} of $Q$, so after the transpose they are the \emph{rows} of $Q^\top$.
+Here are the same shapes drawn to scale for $m=3$, $n=5$, one cell per number:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.45]
+  \cells{0}{1}{5}{3}{dat}{15}
+  \fill[dat!55] (0,2) rectangle (5,3); \draw[dat,thin] (0,2) grid (5,3);
+  \node[left,dat] at (0,2.5) {\small row $j$};
+  \node at (6,2.5) {$=$};
+  \cells{7}{1}{3}{3}{rec}{15}
+  \fill[rec!55] (7,2) rectangle (10,3); \draw[rec,thin] (7,2) grid (10,3);
+  \cells{11}{1}{5}{3}{str}{4}
+  \foreach \i in {0,1,2} {\fill[str!55] (11+\i,3-\i) rectangle ++(1,1);
+    \node[white] at (11.5+\i,3.5-\i) {\scriptsize $\sigma_{\the\numexpr\i+1\relax}$};}
+  \cells{17}{2}{5}{3}{pat}{35}
+  \cells{17}{0}{5}{2}{str}{8}
+  \foreach \i in {1,2,3} \node[right,pat] at (22,5.5-\i) {\small $q_{\i}^\top$};
+  \node[right,str] at (22,1) {\small $q_4^\top,q_5^\top$: unused};
+  \node[below] at (2.5,-0.2) {$A:\;3\times5$};
+  \node[below] at (8.5,-0.2) {$P:\;3\times3$};
+  \node[below] at (13.5,-0.2) {$\Sigma:\;3\times5$};
+  \node[below] at (19.5,-0.2) {$Q^\top:\;5\times5$};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+The dark row of $A$ is built from the dark row of $P$ (its recipe), the strengths, and \emph{all} the blue rows of $Q^\top$
+(the patterns).
+
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+Matrix & Dims & Role & How to read it \\
+\midrule
+$Q^\top$ & $n\times n$ & \textcolor{pat}{\textbf{patterns}} & row $k$ is the pattern $q_k^\top$, with length $n$ like a row of $A$ \\
+$P$ & $m\times m$ & \textcolor{rec}{\textbf{recipes}} & row $j$ says how much of each pattern goes into row $j$ of $A$ \\
+$\Sigma$ & $m\times n$ & \textcolor{str}{\textbf{strengths}} & $\sigma_1\ge\sigma_2\ge\dots\ge0$ on the diagonal, zeros elsewhere \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The vectors $q_k$ are orthonormal (unit length, perpendicular to each other), and so are the columns of $P$. Hence the size
+of each pattern's contribution is carried entirely by its strength $\sigma_k$.
+
+\subsubsection{Absorbing the strengths into the patterns}
+\label{sec:absorb}
+
+Three matrices are harder to picture than two, so multiply $\Sigma$ and $Q^\top$ together first. Since $\Sigma$ is diagonal,
+this just scales each pattern by its own strength:
+\[
+  \dimsof{\color{str}\begin{bmatrix}\sigma_1&&&&0&\cdots&0\\&\sigma_2&&&0&\cdots&0\\
+    &&\ddots&&\vdots&&\vdots\\&&&\sigma_m&0&\cdots&0\end{bmatrix}}{\Sigma:\;m\times n}
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{q_1^\top}\\\rowof{q_2^\top}\\\vdots\\\rowof{q_n^\top}\end{bmatrix}}{Q^\top:\;n\times n}
+  =
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\sigma_1q_1^\top}\\\rowof{\sigma_2q_2^\top}\\\vdots\\\rowof{\sigma_mq_m^\top}\end{bmatrix}}
+    {\Sigma Q^\top:\;m\times n}
+\]
+The unused patterns $q_{m+1}^\top,\dots,q_n^\top$ meet only zeros and disappear. (If $m>n$, no pattern is unused, and the last
+$m-n$ rows of $\Sigma Q^\top$ are zero instead.) What is left is a product of just two matrices, recipes times scaled patterns:
+\begin{equation}
+  \dimsof{\begin{bmatrix}\rowof{A_{1,:}}\\\rowof{A_{2,:}}\\\vdots\\\rowof{A_{m,:}}\end{bmatrix}}{A:\;m\times n}
+  =
+  \dimsof{\color{rec}\begin{bmatrix}P_{11}&P_{12}&\cdots&P_{1m}\\P_{21}&P_{22}&\cdots&P_{2m}\\
+    \vdots&\vdots&&\vdots\\P_{m1}&P_{m2}&\cdots&P_{mm}\end{bmatrix}}{P:\;m\times m}
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\sigma_1q_1^\top}\\\rowof{\sigma_2q_2^\top}\\\vdots\\\rowof{\sigma_mq_m^\top}\end{bmatrix}}
+    {\Sigma Q^\top:\;m\times n}
+  \label{eq:absorbed}
+\end{equation}
+In cells, for $m=3$, $n=5$ (darker blue means a stronger pattern):
+
+\begin{center}
+\begin{tikzpicture}[scale=0.45]
+  \cells{0}{0}{5}{3}{dat}{15} \cells{0}{1}{5}{1}{dat}{55}
+  \node[left,dat] at (0,1.5) {\small row $j$};
+  \node at (6,1.5) {$=$};
+  \cells{7}{0}{3}{3}{rec}{15} \cells{7}{1}{3}{1}{rec}{55}
+  \cells{11}{2}{5}{1}{pat}{75} \cells{11}{1}{5}{1}{pat}{40} \cells{11}{0}{5}{1}{pat}{15}
+  \node[right,pat] at (16,2.5) {\small $\sigma_1q_1^\top$};
+  \node[right,pat] at (16,1.5) {\small $\sigma_2q_2^\top$};
+  \node[right,pat] at (16,0.5) {\small $\sigma_3q_3^\top$};
+  \node[below] at (2.5,-0.2) {$A:\;3\times5$};
+  \node[below] at (8.5,-0.2) {$P:\;3\times3$};
+  \node[below] at (13.5,-0.2) {$\Sigma Q^\top:\;3\times5$};
+\end{tikzpicture}
+\end{center}
+
+\subsubsection{One row at a time}
+
+Follow one row through \eqref{eq:absorbed}. Row $j$ of $P$ holds one number per scaled pattern, and the product adds the
+scaled patterns up with those numbers:
+\[
+  \dimsof{\rowof{A_{j,:}}}{1\times n}
+  =\dimsof{\color{rec}\begin{bmatrix}P_{j1}&P_{j2}&\cdots&P_{jm}\end{bmatrix}}{\text{row }j\text{ of }P:\;1\times m}
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\sigma_1q_1^\top}\\\rowof{\sigma_2q_2^\top}\\\vdots\\\rowof{\sigma_mq_m^\top}\end{bmatrix}}{m\times n}
+  ={\color{rec}P_{j1}}\,{\color{pat}(\sigma_1q_1^\top)}+{\color{rec}P_{j2}}\,{\color{pat}(\sigma_2q_2^\top)}+\cdots
+\]
+This is the statement we use throughout:
+\begin{equation}
+  \boxed{\;
+  \dimsof{A_{j,:}}{1\times n}
+  \;=\; \sum_{k=1}^{\min(m,n)} \dimsof{P_{jk}}{\text{a number}}\;\dimsof{(\sigma_kq_k^\top)}{1\times n}
+  \;=\; \sum_{k=1}^{\min(m,n)} \dimsof{(\sigma_k P_{jk})}{\text{a number}}\;\dimsof{q_k^\top}{1\times n}
+  \;}
+  \label{eq:row}
+\end{equation}
+The two forms are equal, because $\sigma_k$ is just a number and can sit with either factor.
+Row $j$ is a linear combination of the patterns. The patterns do not depend on $j$: \textbf{all rows share them}, and
+only the coefficients differ. The sum stops at $\min(m,n)$ because $\Sigma$ has only that many diagonal entries; any
+further patterns in $Q^\top$ are multiplied by zero.
+
+Stacking all the rows gives the same statement for the whole matrix, with $p_k$ the $k$-th column of $P$
+(a vertical vector of length $m$):
+\begin{equation}
+  \dimsof{A}{m\times n} \;=\; \sum_{k=1}^{\min(m,n)} \sigma_k\;\dimsof{p_k}{m\times1}\;\dimsof{q_k^\top}{1\times n}.
+  \label{eq:sum}
+\end{equation}
+Each term is a column times a row, so it is a full $m\times n$ matrix whose rows are all multiples of the one pattern
+$q_k^\top$:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.42]
+  \cells{0}{0}{5}{3}{dat}{25}
+  \node[below] at (2.5,0) {\small $A$};
+  \node at (6.2,1.5) {$=\;\sigma_1$};
+  \cells{7.4}{0}{1}{3}{rec}{40} \node[below] at (7.9,0) {\small $p_1$};
+  \cells{8.8}{2}{5}{1}{pat}{40} \node[below] at (11.3,2) {\small $q_1^\top$};
+  \node at (15,1.5) {$+\;\sigma_2$};
+  \cells{16.2}{0}{1}{3}{rec}{40} \node[below] at (16.7,0) {\small $p_2$};
+  \cells{17.6}{2}{5}{1}{pat}{40} \node[below] at (20.1,2) {\small $q_2^\top$};
+  \node at (24,1.5) {$+\;\cdots$};
+\end{tikzpicture}
+\end{center}
+
+\subsubsection{A worked example}
+\label{sec:example}
+
+Let $m=3$, $n=4$. The following SVD is exact:
+\[
+  \dimsof{\begin{bmatrix}12&8&4&0\\12&16&8&12\\9&7&17&15\end{bmatrix}}{A:\;3\times4}
+  =
+  \dimsof{\color{rec}\frac13\begin{bmatrix}1&2&2\\2&1&-2\\2&-2&1\end{bmatrix}}{P:\;3\times3}
+  \dimsof{\color{str}\begin{bmatrix}36&0&0&0\\0&12&0&0\\0&0&6&0\end{bmatrix}}{\Sigma:\;3\times4}
+  \dimsof{\color{pat}\frac12\begin{bmatrix}1&1&1&1\\1&1&-1&-1\\1&-1&1&-1\\1&-1&-1&1\end{bmatrix}}{Q^\top:\;4\times4}
+\]
+Absorbing the strengths, as in Section~\ref{sec:absorb}, leaves two matrices:
+\[
+  \dimsof{\begin{bmatrix}12&8&4&0\\12&16&8&12\\9&7&17&15\end{bmatrix}}{A:\;3\times4}
+  =
+  \dimsof{\color{rec}\frac13\begin{bmatrix}1&2&2\\2&1&-2\\2&-2&1\end{bmatrix}}{P:\;3\times3}
+  \dimsof{\color{pat}\begin{bmatrix}18&18&18&18\\6&6&-6&-6\\3&-3&3&-3\end{bmatrix}}{\Sigma Q^\top:\;3\times4}
+\]
+The sizes of the scaled patterns now show directly how much each one matters: $18$, then $6$, then $3$. Row 1 is
+\[
+  \begin{bmatrix}12&8&4&0\end{bmatrix}
+  = {\color{rec}\tfrac13}{\color{pat}\begin{bmatrix}18&18&18&18\end{bmatrix}}
+  + {\color{rec}\tfrac23}{\color{pat}\begin{bmatrix}6&6&-6&-6\end{bmatrix}}
+  + {\color{rec}\tfrac23}{\color{pat}\begin{bmatrix}3&-3&3&-3\end{bmatrix}}.
+\]
+Equivalently, we can move the strengths to the coefficients and keep the patterns at unit length. The coefficients are then $\sigma_kP_{1k} = 36\cdot\tfrac13,\; 12\cdot\tfrac23,\; 6\cdot\tfrac23 = 12,\,8,\,4$, so
+\[
+  \begin{bmatrix}12&8&4&0\end{bmatrix}
+  = {\color{rec}12}\cdot{\color{pat}\tfrac12\begin{bmatrix}1&1&1&1\end{bmatrix}}
+  + {\color{rec}8}\cdot{\color{pat}\tfrac12\begin{bmatrix}1&1&-1&-1\end{bmatrix}}
+  + {\color{rec}4}\cdot{\color{pat}\tfrac12\begin{bmatrix}1&-1&1&-1\end{bmatrix}}.
+\]
+Rows 2 and 3 use the \emph{same three patterns} with coefficients $(24,4,-4)$ and $(24,-8,2)$. The fourth pattern is
+never used, since $\min(3,4)=3$.
+
+\subsubsection{Keeping only the strongest patterns}
+
+The strengths are sorted, so we can cut the sum \eqref{eq:sum} after the first $r$ patterns:
+\begin{equation}
+  A \;=\; \dimsof{\sum_{k\le r}\sigma_k\,p_kq_k^\top}{A_r:\;\text{the main content}}
+  \;+\; \dimsof{\sum_{k>r}\sigma_k\,p_kq_k^\top}{\text{the leftovers}} .
+  \label{eq:cut}
+\end{equation}
+Both parts are still $m\times n$, but $A_r$ is built from only $r$ patterns ($\rank A_r\le r$), so most of
+$P$, $\Sigma$ and $Q^\top$ is no longer needed. For $m=3$, $n=5$, $r=2$, only the coloured cells are kept:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.45]
+  \cells{0}{1}{5}{3}{dat}{25}
+  \node at (6,2.5) {$\approx$};
+  \cells{7}{1}{3}{3}{str}{6} \cells{7}{1}{2}{3}{rec}{40}
+  \cells{11}{1}{5}{3}{str}{6} \cells{11}{2}{2}{2}{str}{40}
+  \cells{17}{0}{5}{5}{str}{6} \cells{17}{3}{5}{2}{pat}{40}
+  \node[right,pat] at (22,4.5) {\small $q_1^\top$};
+  \node[right,pat] at (22,3.5) {\small $q_2^\top$};
+  \node[below,align=center,font=\small] at (2.5,-0.2) {$A$};
+  \node[below,align=center,font=\small] at (8.5,-0.2) {$P$: first\\$r$ columns};
+  \node[below,align=center,font=\small] at (13.5,-0.2) {$\Sigma$: top-left\\$r\times r$};
+  \node[below,align=center,font=\small] at (19.5,-0.2) {$Q^\top$: first\\$r$ rows};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+What remains fits in two thin matrices:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \block{0}{0}{4.2}{2.4}{dat}{$A$}
+  \node[below] at (2.1,0) {$m\times n$};
+  \node at (4.85,1.2) {$\approx$};
+  \block{5.5}{0}{0.7}{2.4}{rec}{$V$}
+  \node[below] at (5.85,0) {$m\times r$};
+  \node[above,rec] at (5.85,2.4) {recipes};
+  \block{6.9}{1.7}{4.2}{0.7}{pat}{$U$}
+  \node[below] at (9,1.7) {$r\times n$};
+  \node[above,pat] at (9,2.4) {patterns};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+That is $r(m+n)$ numbers instead of $mn$. The strengths can be absorbed into either side without changing the
+product. Section~\ref{sec:absorb} put them all into the patterns, which is easiest to picture. In practice we split them evenly,
+so that $V$ and $U$ have similar sizes, writing
+$P_r$, $Q_r$ for the first $r$ columns of $P$, $Q$ and $\Sigma_r$ for the top-left $r\times r$ block of $\Sigma$:
+\begin{equation}
+  A_r = VU,\qquad V = P_r\Sigma_r^{1/2}\in\R^{m\times r},\qquad U=\Sigma_r^{1/2}Q_r^\top\in\R^{r\times n}.
+  \label{eq:split}
+\end{equation}
+Written out, the columns of $V$ and the rows of $U$ are the scaled $p_k$ and $q_k^\top$:
+\[
+  \dimsof{V}{m\times r}={\color{rec}\begin{bmatrix}\colof{\sqrt{\sigma_1}\,p_1}&\cdots&\colof{\sqrt{\sigma_r}\,p_r}\end{bmatrix}},
+  \qquad
+  \dimsof{U}{r\times n}={\color{pat}\begin{bmatrix}\rowof{\sqrt{\sigma_1}\,q_1^\top}\\\vdots\\\rowof{\sqrt{\sigma_r}\,q_r^\top}\end{bmatrix}}.
+\]
+
+\paragraph{How good is the cut?} No other matrix of rank at most $r$ is closer to $A$ (Eckart--Young), and the squared
+error is exactly the sum of the squared strengths we dropped:
+\begin{equation}
+  \|A-A_r\|_F^2=\sum_{k>r}\sigma_k^2,
+  \qquad
+  \text{fraction kept}=\frac{\sum_{k\le r}\sigma_k^2}{\sum_k\sigma_k^2}.
+  \label{eq:energy}
+\end{equation}
+
+\paragraph{Example, continued.} The squared strengths are $1296, 144, 36$ (total $1476$). One pattern keeps $87.8\%$;
+two patterns keep $97.6\%$:
+\[
+  \dimsof{\begin{bmatrix}12&8&4&0\\12&16&8&12\\9&7&17&15\end{bmatrix}}{A}
+  =\dimsof{\begin{bmatrix}10&10&2&2\\14&14&10&10\\8&8&16&16\end{bmatrix}}{A_2:\;\text{patterns 1 and 2}}
+  +\dimsof{\begin{bmatrix}2&-2&2&-2\\-2&2&-2&2\\1&-1&1&-1\end{bmatrix}}{\text{leftovers: pattern 3}}
+\]
+
+\paragraph{When does this work well?} When the rows resemble each other. If every row were a multiple of a single vector,
+one pattern would be enough. If the rows have nothing in common, the strengths are all of similar size and
+cutting loses a lot. \textbf{So the question to ask of any matrix is: do its rows share structure?}
+
+%======================================================================
+\subsection{Applied to a feature map: channels are mixes of basis images}
+\label{sec:feature}
+
+The first place to use this is the \emph{input} of a convolution. This is what 3LegRace does~\cite{niu}, and it is a
+good warm-up because here the patterns are images one can picture.
+
+\subsubsection{Choosing the rows}
+
+A feature map $X\in\R^{\Cin\times h\times w}$ has $\Cin$ channels, each an $h\times w$ image. Flatten each channel into
+one row:
+\[
+  \dimsof{X}{\Cin\times h\times w}\;\longrightarrow\;
+  \dimsof{\begin{bmatrix}\text{--- channel }1\text{ ---}\\ \text{--- channel }2\text{ ---}\\ \vdots\\
+  \text{--- channel }\Cin\text{ ---}\end{bmatrix}}{A:\;\Cin\times hw}
+\]
+Here $m=\Cin$ and $n=hw$, and the SVD reads
+\[
+  \dimsof{\begin{bmatrix}\rowof{\text{channel }1}\\\vdots\\\rowof{\text{channel }\Cin}\end{bmatrix}}{A:\;\Cin\times hw}
+  =\dimsof{\color{rec}P}{\Cin\times\Cin}\;\dimsof{\color{str}\Sigma}{\Cin\times hw}\;
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{q_1^\top}\\\vdots\\\rowof{q_{hw}^\top}\end{bmatrix}}{Q^\top:\;hw\times hw}
+\]
+or, with the strengths absorbed into the patterns (drawn for $\Cin<hw$),
+\[
+  \dimsof{\begin{bmatrix}\rowof{\text{channel }1}\\\vdots\\\rowof{\text{channel }\Cin}\end{bmatrix}}{A:\;\Cin\times hw}
+  =\dimsof{\color{rec}P}{\Cin\times\Cin}\;
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\sigma_1q_1^\top}\\\vdots\\\rowof{\sigma_{\Cin}q_{\Cin}^\top}\end{bmatrix}}{\Sigma Q^\top:\;\Cin\times hw}
+\]
+A pattern $q_k^\top$ has length $hw$, so it can be folded back into an $h\times w$ image: a \textbf{basis image} $B_k$. For
+$h=w=2$, the second pattern of Section~\ref{sec:example} folds like this:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.6,every node/.style={font=\small}]
+  \node[left] at (0,1) {$q_2^\top=\tfrac12\;\times$};
+  \begin{scope}[shift={(0,0.5)}]
+    \cells{0}{0}{2}{1}{pat}{45} \cells{2}{0}{2}{1}{pat}{15}
+  \end{scope}
+  \foreach \x/\v in {0/1,1/1,2/-1,3/-1} \node at (\x+0.5,1) {$\v$};
+  \draw[->,thick] (4.5,1) -- (6.3,1) node[midway,above] {\small fold};
+  \node[left] at (9.9,1) {$B_2=\tfrac12\;\times$};
+  \cells{10}{1}{2}{1}{pat}{45} \cells{10}{0}{2}{1}{pat}{15}
+  \node at (10.5,1.5) {$1$}; \node at (11.5,1.5) {$1$}; \node at (10.5,0.5) {$-1$}; \node at (11.5,0.5) {$-1$};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+Equation~\eqref{eq:row} now reads
+\begin{equation}
+  \dimsof{\text{channel}_j}{h\times w} \;=\; \sum_k \dimsof{\sigma_kP_{jk}}{\text{a number}}\;\dimsof{B_k}{h\times w}.
+\end{equation}
+
+\paragraph{Example.} Read the matrix $A$ of Section~\ref{sec:example} as $\Cin=3$ channels of size $2\times2$. Its
+patterns fold into
+\[
+  B_1=\tfrac12\begin{bmatrix}1&1\\1&1\end{bmatrix},\qquad
+  B_2=\tfrac12\begin{bmatrix}1&1\\-1&-1\end{bmatrix},\qquad
+  B_3=\tfrac12\begin{bmatrix}1&-1\\1&-1\end{bmatrix}
+\]
+that is, overall brightness, top versus bottom, and left versus right. Channel 1 is
+\[
+  \begin{bmatrix}12&8\\4&0\end{bmatrix}=12\,B_1+8\,B_2+4\,B_3 .
+\]
+
+\subsubsection{Why it makes sense}
+
+\textbf{The rows do share structure.} All channels of a feature map are computed from the same image, so the same edges
+and shapes tend to appear in many of them. The channels are therefore highly correlated, which is the observation
+3LegRace starts from, and a few basis images carry most of the content.
+
+3LegRace uses this to split the work between a secure but slow processor (a trusted execution environment, TEE) and a fast
+but untrusted GPU:
+\[
+  A=\dimsof{A_r}{\text{main content}\;\to\;\text{TEE}}+\dimsof{(A-A_r)}{\text{leftovers, plus noise}\;\to\;\text{GPU}}
+\]
+Convolution is linear, so the two results simply add up. The recognisable content stays in the TEE, and the TEE's share is
+small because it only has to convolve $r$ basis images instead of $\Cin$ channels. With $\Cin=64$ and $r=8$, that is
+$8$ images instead of $64$.
+
+%======================================================================
+\subsection{Applied to a convolution weight: filters are mixes of basis filters}
+\label{sec:conv}
+
+We apply the same idea to the \emph{weight} instead of the input. A weight is fixed after training, so the
+factorization is not recomputed for each image, and it makes the layer itself smaller.
+
+\subsubsection{Choosing the rows}
+
+A $3\times3$ convolution has a weight $\mathcal W\in\R^{\Cout\times\Cin\times3\times3}$. It consists of $\Cout$
+\textbf{filters}, one per output channel. Each filter has one $3\times3$ kernel per input channel, so it holds
+$9\Cin$ numbers. Flatten each filter into one row:
+\[
+  \dimsof{\mathcal W}{\Cout\times\Cin\times3\times3}\;\longrightarrow\;
+  \dimsof{\begin{bmatrix}\text{--- filter }1\text{ ---}\\ \text{--- filter }2\text{ ---}\\ \vdots\\
+  \text{--- filter }\Cout\text{ ---}\end{bmatrix}}{M:\;\Cout\times9\Cin}
+\]
+This only rearranges the numbers. Inside row $i$, the kernels sit side by side:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \node[left] at (0,0.35) {filter $i$ (row $i$ of $M$):};
+  \block{0}{0}{2.6}{0.7}{dat}{\small kernel, in 1}
+  \block{2.6}{0}{2.6}{0.7}{dat}{\small kernel, in 2}
+  \block{5.2}{0}{1.2}{0.7}{dat}{$\cdots$}
+  \block{6.4}{0}{2.8}{0.7}{dat}{\small kernel, in $\Cin$}
+  \draw[<->] (0,-0.2) -- (2.6,-0.2) node[midway,below] {$9$};
+  \draw[<->] (2.6,-0.2) -- (5.2,-0.2) node[midway,below] {$9$};
+  \draw[<->] (6.4,-0.2) -- (9.2,-0.2) node[midway,below] {$9$};
+\end{tikzpicture}
+\end{center}
+
+\subsubsection{What the SVD says}
+
+With $m=\Cout$ and $n=9\Cin$, the SVD is
+\[
+  \dimsof{\begin{bmatrix}\rowof{\text{filter }1}\\\rowof{\text{filter }2}\\\vdots\\\rowof{\text{filter }\Cout}\end{bmatrix}}{M:\;\Cout\times9\Cin}
+  =\dimsof{\color{rec}\begin{bmatrix}\rowof{\text{recipe }1}\\\rowof{\text{recipe }2}\\\vdots\\\rowof{\text{recipe }\Cout}\end{bmatrix}}{P:\;\Cout\times\Cout}\;
+  \dimsof{\color{str}\Sigma}{\Cout\times9\Cin}\;
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{q_1^\top}\\\rowof{q_2^\top}\\\vdots\\\rowof{q_{9\Cin}^\top}\end{bmatrix}}{Q^\top:\;9\Cin\times9\Cin}
+\]
+Absorbing the strengths leaves recipes times scaled patterns (drawn for $\Cout<9\Cin$, which holds in all our layers):
+\[
+  \dimsof{\begin{bmatrix}\rowof{\text{filter }1}\\\rowof{\text{filter }2}\\\vdots\\\rowof{\text{filter }\Cout}\end{bmatrix}}{M:\;\Cout\times9\Cin}
+  =\dimsof{\color{rec}\begin{bmatrix}\rowof{\text{recipe }1}\\\rowof{\text{recipe }2}\\\vdots\\\rowof{\text{recipe }\Cout}\end{bmatrix}}{P:\;\Cout\times\Cout}\;
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\sigma_1q_1^\top}\\\rowof{\sigma_2q_2^\top}\\\vdots\\\rowof{\sigma_{\Cout}q_{\Cout}^\top}\end{bmatrix}}{\Sigma Q^\top:\;\Cout\times9\Cin}
+\]
+A pattern $q_k^\top$ has length $9\Cin$, so it folds back into something of shape $\Cin\times3\times3$: a complete
+\textbf{basis filter} $B_k$. For $\Cin=2$, a pattern has $18$ numbers and folds into two $3\times3$ kernels:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.38]
+  \node[left] at (0,1.5) {$q_k^\top$:};
+  \begin{scope}[shift={(0,1)}]
+    \cells{0}{0}{9}{1}{pat}{45} \cells{9}{0}{9}{1}{pat}{15}
+  \end{scope}
+  \node[below] at (4.5,0.8) {\small 9 numbers, in 1};
+  \node[below] at (13.5,0.8) {\small 9 numbers, in 2};
+  \draw[->,thick] (18.7,1.5) -- (21.7,1.5) node[midway,above] {\small fold};
+  \node[left] at (24.7,1.5) {$B_k$:};
+  \cells{25}{0}{3}{3}{pat}{45} \cells{29}{0}{3}{3}{pat}{15}
+  \node[below] at (26.5,0) {\small in 1};
+  \node[below] at (30.5,0) {\small in 2};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+Equation~\eqref{eq:row} becomes
+\begin{equation}
+  \dimsof{\text{filter}_i}{\Cin\times3\times3}\;=\;\sum_k\dimsof{\sigma_kP_{ik}}{\text{a number}}\;
+  \dimsof{B_k}{\Cin\times3\times3}.
+  \label{eq:filters}
+\end{equation}
+Every filter of the layer is a mix of the same basis filters. Keeping the $r$ strongest gives
+\[
+  \dimsof{\begin{bmatrix}\rowof{\text{filter }1}\\\rowof{\text{filter }2}\\\vdots\\\rowof{\text{filter }\Cout}\end{bmatrix}}{M:\;\Cout\times9\Cin}
+  \;\approx\;
+  \dimsof{\color{rec}\begin{bmatrix}V_{11}&\cdots&V_{1r}\\V_{21}&\cdots&V_{2r}\\\vdots&&\vdots\\V_{\Cout1}&\cdots&V_{\Cout r}\end{bmatrix}}{V:\;\Cout\times r}\;
+  \dimsof{\color{pat}\begin{bmatrix}\rowof{\text{basis filter }1}\\\vdots\\\rowof{\text{basis filter }r}\end{bmatrix}}{U:\;r\times9\Cin}
+\]
+where row $k$ of $U$ is basis filter $k$ and row $i$ of $V$ is the recipe for filter $i$ (with the strengths split between
+the two as in \eqref{eq:split}).
+
+\paragraph{Example.} Take $\Cout=128$, $\Cin=64$, $r=32$:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \block{0}{0}{5.4}{2.2}{dat}{$M$: 128 filters}
+  \node[below] at (2.7,0) {$128\times576$};
+  \node at (6,1.1) {$\approx$};
+  \block{6.6}{0}{0.8}{2.2}{rec}{$V$}
+  \node[below] at (7,0) {$128\times32$};
+  \node[above,rec] at (7,2.2) {recipes};
+  \block{8.1}{1.4}{5.4}{0.8}{pat}{$U$: 32 basis filters}
+  \node[below] at (10.8,1.4) {$32\times576$};
+  \node[above,pat] at (10.8,2.2) {patterns};
+\end{tikzpicture}
+\end{center}
+
+\noindent
+The layer had $128\cdot576=73{,}728$ weights; the factors have $32\,(128+576)=22{,}528$.
+
+\subsubsection{The two factors are two convolutions}
+\label{sec:twoconvs}
+
+\paragraph{A convolution is a matrix product at every position.} To compute the output at one position, take the
+$3\times3$ patch of the input around it, across all $\Cin$ channels, and flatten it into a vector
+$\tilde x\in\R^{9\Cin}$ (a column, like every vector here). Each output channel is the dot product of its filter with this patch, so
+\[
+  \dimsof{\begin{bmatrix}y_1\\y_2\\\vdots\\y_{\Cout}\end{bmatrix}}{y:\;\Cout\times1}
+  =\dimsof{\begin{bmatrix}\rowof{\text{filter }1}\\\rowof{\text{filter }2}\\\vdots\\\rowof{\text{filter }\Cout}\end{bmatrix}}{M:\;\Cout\times9\Cin}\;
+  \dimsof{\begin{bmatrix}|\\\tilde x\\|\end{bmatrix}}{9\Cin\times1}.
+\]
+Now put in $M\approx VU$ and choose where to place the brackets:
+\begin{equation}
+  y\;\approx\;(VU)\,\tilde x\;=\;V\,(U\tilde x),
+  \qquad
+  \dimsof{z}{r\times1}=\dimsof{U}{r\times9\Cin}\;\dimsof{\tilde x}{9\Cin\times1},
+  \qquad
+  \dimsof{y}{\Cout\times1}\approx\dimsof{V}{\Cout\times r}\;\dimsof{z}{r\times1}.
+  \label{eq:brackets}
+\end{equation}
+Written out, the two steps are
+\[
+  \dimsof{\begin{bmatrix}z_1\\\vdots\\z_r\end{bmatrix}}{r\times1}
+  =\dimsof{\color{pat}\begin{bmatrix}\rowof{\text{basis filter }1}\\\vdots\\\rowof{\text{basis filter }r}\end{bmatrix}}{U:\;r\times9\Cin}
+  \dimsof{\begin{bmatrix}|\\\tilde x\\|\end{bmatrix}}{9\Cin\times1},
+  \qquad
+  \dimsof{\begin{bmatrix}y_1\\\vdots\\y_{\Cout}\end{bmatrix}}{\Cout\times1}
+  \approx\dimsof{\color{rec}\begin{bmatrix}V_{11}&\cdots&V_{1r}\\\vdots&&\vdots\\V_{\Cout1}&\cdots&V_{\Cout r}\end{bmatrix}}{V:\;\Cout\times r}
+  \dimsof{\begin{bmatrix}z_1\\\vdots\\z_r\end{bmatrix}}{r\times1}.
+\]
+
+\begin{enumerate}
+  \item \textbf{$z=U\tilde x$ is a $3\times3$ convolution, $\Cin\to r$.} It compares the patch with each of the $r$ basis
+        filters. Its weight is $U$ folded to $r\times\Cin\times3\times3$.
+  \item \textbf{$y=Vz$ is a $1\times1$ convolution, $r\to\Cout$.} At each position it mixes the $r$ numbers in $z$ using the
+        recipes. It never looks at neighbouring positions. Its weight is $V$ folded to $\Cout\times r\times1\times1$.
+\end{enumerate}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9,>=Stealth]
+  \node[left] at (0,2.6) {before:};
+  \block{0}{2.2}{2.6}{0.8}{dat}{\small $\Cin\times H\times W$}
+  \draw[->,thick] (2.7,2.6) -- (10.1,2.6) node[midway,above] {\small $3\times3$ conv, $\Cout$ filters};
+  \block{10.2}{2.2}{3.2}{0.8}{dat}{\small $\Cout\times H'\times W'$}
+  \node[left] at (0,0.4) {after:};
+  \block{0}{0}{2.6}{0.8}{dat}{\small $\Cin\times H\times W$}
+  \draw[->,thick,pat] (2.7,0.4) -- (5.1,0.4) node[midway,above] {\small $3\times3$ conv} node[midway,below] {\small $U$};
+  \block{5.2}{0}{2.4}{0.8}{dat}{\small $r\times H'\times W'$}
+  \draw[->,thick,rec] (7.7,0.4) -- (10.1,0.4) node[midway,above] {\small $1\times1$ conv} node[midway,below] {\small $V$};
+  \block{10.2}{0}{3.2}{0.8}{dat}{\small $\Cout\times H'\times W'$}
+\end{tikzpicture}
+\end{center}
+
+\noindent
+Two things to note. First, the saving comes from sharing: $z$ is computed once and \emph{all} $\Cout$ outputs reuse it.
+Second, the two convolutions give \emph{exactly} the output of a single $3\times3$ convolution with weight $VU$. The only
+approximation is the dropped patterns. (If the original layer has a stride, the $3\times3$ convolution takes it.)
+
+\subsubsection{A worked example}
+
+Take $\Cin=1$ and $\Cout=4$, with these four $3\times3$ filters:
+\[
+  F_1=\begin{bmatrix}-1&0&1\\-1&0&1\\-1&0&1\end{bmatrix},\quad
+  F_2=\begin{bmatrix}-1&-1&-1\\0&0&0\\1&1&1\end{bmatrix},\quad
+  F_3=\begin{bmatrix}-2&-1&0\\-1&0&1\\0&1&2\end{bmatrix},\quad
+  F_4=\begin{bmatrix}0&1&2\\-1&0&1\\-2&-1&0\end{bmatrix}.
+\]
+$F_1$ detects vertical edges, $F_2$ horizontal edges, and $F_3$, $F_4$ the two diagonals. They look like four
+different filters, but $F_3=F_1+F_2$ and $F_4=F_1-F_2$, so two basis filters are enough:
+\[
+  \dimsof{\begin{bmatrix}
+   -1&0&1&-1&0&1&-1&0&1\\ -1&-1&-1&0&0&0&1&1&1\\ -2&-1&0&-1&0&1&0&1&2\\ 0&1&2&-1&0&1&-2&-1&0
+  \end{bmatrix}}{M:\;4\times9}
+  =
+  \dimsof{\color{rec}\begin{bmatrix}1&0\\0&1\\1&1\\1&-1\end{bmatrix}}{V:\;4\times2}
+  \dimsof{\color{pat}\begin{bmatrix}-1&0&1&-1&0&1&-1&0&1\\-1&-1&-1&0&0&0&1&1&1\end{bmatrix}}{U:\;2\times9}
+\]
+(This is an SVD of $M$ up to how the strengths are divided between $V$ and $U$: the columns of $V$ are orthogonal, and so
+are the rows of $U$.)
+
+Now apply it to a patch with a vertical edge, bright on the right:
+\[
+  \begin{bmatrix}0&0&1\\0&0&1\\0&0&1\end{bmatrix}
+  \;\xrightarrow{\;U\;}\;
+  z=\begin{bmatrix}3\\0\end{bmatrix}
+  \;\xrightarrow{\;V\;}\;
+  y=\begin{bmatrix}1&0\\0&1\\1&1\\1&-1\end{bmatrix}\begin{bmatrix}3\\0\end{bmatrix}
+  =\begin{bmatrix}3\\0\\3\\3\end{bmatrix}.
+\]
+Applying the four filters directly gives the same $y$. The direct way takes $4\cdot9=36$ multiplications and the
+factored way $2\cdot9+4\cdot2=26$. The gap widens quickly with the number of channels (Section~\ref{sec:cost}).
+
+\subsubsection{Why it makes sense}
+\label{sec:why}
+
+\begin{itemize}
+  \item \textbf{Filters of one layer can share structure.} They all look at the same input, and
+        many may respond to variations of the same thing, like the edges above. Where that happens, the rows of $M$
+        resemble each other and a few basis filters go a long way.
+  \item \textbf{A small error in the weight gives a small error in the output.} By \eqref{eq:brackets} the output error at
+        a position is $(M-M_r)\tilde x$, with $M_r=VU$, and
+        \begin{equation}
+          \|(M-M_r)\,\tilde x\|\;\le\;\sigma_{r+1}\,\|\tilde x\| .
+        \end{equation}
+        It is controlled by the strongest pattern we dropped.
+  \item \textbf{It is the best possible start.} For a given $r$, no other choice of basis filters and recipes is closer to
+        the original weight in the sense of \eqref{eq:energy}.
+  \item \textbf{Training continues afterwards.} $U$ and $V$ are ordinary weights, so the network can adapt to having only
+        $r$ basis filters per layer.
+\end{itemize}
+
+\paragraph{What is exact and what is an assumption.} The equivalence with two convolutions and the error formulas are
+exact. That filters share \emph{enough} structure for a small $r$ is an empirical assumption, and it should be checked on a
+trained network using the fraction kept in \eqref{eq:energy}. A useful reference point is a random matrix, whose rows
+share nothing: for a Gaussian $128\times576$ matrix, the top $26$ patterns ($20\%$) keep only about $35\%$. A trained layer
+has to do clearly better than this for the SVD to be finding real structure. For the same reason, if we start from
+random weights rather than trained ones, the SVD has no structure to find, and the sharing has to be learned
+during training.
+
+\subsubsection{The two uses side by side}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+ & Feature map (Section~\ref{sec:feature}) & Convolution weight (ours) \\
+\midrule
+Matrix & $\Cin\times hw$ & $\Cout\times9\Cin$ \\
+One row & a channel & a filter \\
+One pattern & a basis image, $h\times w$ & a basis filter, $\Cin\times3\times3$ \\
+Why rows are alike & channels come from the same image & filters look at the same input \\
+Leftovers & kept, computed on the GPU & dropped \\
+Goal & privacy, less work in the TEE & a smaller, cheaper layer \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+%======================================================================
+\subsection{How many multiplications we save}
+\label{sec:cost}
+
+\subsubsection{One layer}
+
+Count the multiplications for one output position. The full output has $H'W'$ positions, and this factor is the
+same before and after, so it cancels in the ratio.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+ & Formula & $\Cin=64,\ \Cout=128,\ r=32$ \\
+\midrule
+Original $3\times3$ conv & $9\,\Cin\Cout$ & $73{,}728$ \\
+\midrule
+\textcolor{pat}{$3\times3$ conv, $\Cin\to r$} & $9\,\Cin r$ & $18{,}432$ \\
+\textcolor{rec}{$1\times1$ conv, $r\to\Cout$} & $r\,\Cout$ & $\phantom{0}4{,}096$ \\
+Both together & $r\,(9\Cin+\Cout)$ & $22{,}528$ \\
+\midrule
+\textbf{Reduction} & $\dfrac{9\,\Cin\Cout}{r\,(9\Cin+\Cout)}$ & $\mathbf{3.3\times}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The number of weights shrinks by the same factor, since each weight is used once per output position.
+
+\paragraph{In terms of the ratio.} We set the rank as $r=\rho\,\Cout$ with a ratio $\rho$, usually $0.2$. Then
+\begin{equation}
+  \text{reduction}=\frac{9\,\Cin}{\rho\,(9\Cin+\Cout)}
+  =\begin{cases}
+     0.90/\rho & \text{if }\Cout=\Cin,\\[2pt]
+     0.82/\rho & \text{if }\Cout=2\Cin.
+   \end{cases}
+  \label{eq:reduction}
+\end{equation}
+At $\rho=0.2$ this is about $4.5\times$ and $4.1\times$. It also shows when factorizing stops paying: for
+$\Cout=\Cin$ we need $\rho<0.9$, because otherwise the extra $1\times1$ convolution costs more than it saves.
+
+\subsubsection{The whole network}
+
+Our network is a ResNet-18 for $32\times32$ images with 100 classes. We factorize every $3\times3$ convolution in the
+residual blocks except those in the very first block. That block, the first convolution (stem), the $1\times1$ shortcuts and
+the classifier stay as they are. Table~\ref{tab:layers} lists the kinds of layer we factorize at $\rho=0.2$, and
+Table~\ref{tab:net} the total for one image.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{rrrrrr}
+\toprule
+$\Cin$ & $\Cout$ & $r$ & Original & Factorized & Reduction \\
+\midrule
+64  & 64  & 13  & 36,864    & 8,320   & $4.4\times$ \\
+64  & 128 & 26  & 73,728    & 18,304  & $4.0\times$ \\
+128 & 128 & 26  & 147,456   & 33,280  & $4.4\times$ \\
+128 & 256 & 51  & 294,912   & 71,808  & $4.1\times$ \\
+256 & 256 & 51  & 589,824   & 130,560 & $4.5\times$ \\
+256 & 512 & 102 & 1,179,648 & 287,232 & $4.1\times$ \\
+512 & 512 & 102 & 2,359,296 & 522,240 & $4.5\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Multiplications per output position at $\rho=0.2$, with $r=\rho\,\Cout$ rounded to an integer.}
+\label{tab:layers}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Part & Original (M) & Factorized (M) & Reduction \\
+\midrule
+Stem                              & 1.8   & 1.8   & -- \\
+Stage 1, block 1 (not factorized) & 75.5  & 75.5  & -- \\
+Stage 1, block 2                  & 75.5  & 17.0  & $4.4\times$ \\
+Stage 2                           & 132.1 & 30.2  & $4.4\times$ \\
+Stage 3                           & 132.1 & 29.7  & $4.5\times$ \\
+Stage 4                           & 132.1 & 29.7  & $4.5\times$ \\
+$1\times1$ shortcuts              & 6.3   & 6.3   & -- \\
+Classifier                        & 0.05  & 0.05  & -- \\
+\midrule
+Factorized layers only            & 471.9 & 106.6 & $4.4\times$ \\
+\textbf{Whole network}            & \textbf{555.5} & \textbf{190.2} & $\mathbf{2.9\times}$ \\
+\bottomrule
+\end{tabular}
+\caption{Millions of multiplications for one $32\times32$ image at $\rho=0.2$. Stage totals exclude the shortcuts.}
+\label{tab:net}
+\end{table}
+
+The factorized layers become $4.4\times$ cheaper, but the network as a whole only $2.9\times$, because the layers we leave
+alone still cost $83.6$M. Nearly all of that is the first block. Factorizing it as well would bring the network down to
+$131.8$M, a $4.2\times$ reduction. The number of parameters falls from $11.2$M to $2.8$M ($4.1\times$).
+
+The ratio $\rho$ sets the trade-off between cost and how many basis filters each layer may use:
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+$\rho$ & 0.2 & 0.4 & 0.8 & 1.0 \\
+\midrule
+Whole network (M) & 190.2 & 296.0 & 507.6 & 614.2 \\
+Reduction & $2.9\times$ & $1.9\times$ & $1.1\times$ & $0.9\times$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+At $\rho=1$ nothing is dropped and the network costs \emph{more} than the original, as \eqref{eq:reduction} predicts. The
+benefit comes entirely from needing few basis filters.
+
+\paragraph{Binary networks.} These counts treat all multiplications alike. If $U$ and $V$ are binarized separately, the
+counts stay the same and most of the operations become cheap binary ones. If instead the product $VU$ is binarized,
+the layer has to run as one full $3\times3$ convolution, and the reduction computed here does not apply.
+
+%======================================================================
+\subsection{Summary}
+
+\begin{enumerate}
+  \item The SVD writes every row of a matrix as a mix of shared patterns, sorted by strength.
+  \item If the rows resemble each other, a few patterns are enough.
+  \item For a convolution weight, the rows are filters and the patterns are basis filters.
+  \item Keeping $r$ of them turns one $3\times3$ convolution into a $3\times3$ convolution with $r$ filters followed by a
+        $1\times1$ convolution that mixes their outputs.
+  \item At $\rho=0.2$ this costs $4.4\times$ fewer multiplications in the factorized layers and $2.9\times$ fewer in the
+        whole network.
+\end{enumerate}
+
+\begin{thebibliography}{9}
+\bibitem{niu} Y.~Niu, R.~E.~Ali, S.~Avestimehr. \emph{3LegRace: Privacy-Preserving DNN Training over TEEs and GPUs}.
+Proceedings on Privacy Enhancing Technologies, 2022. arXiv:2110.01229.
+\end{thebibliography}
+
+\end{document}
