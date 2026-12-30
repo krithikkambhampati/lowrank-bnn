@@ -178,3 +178,25 @@ Terminal 2, GPU 1: smaller LittleBit models (0.55 bits, one path) and seeds
 ```
 cd /scratch/likhit/lowrank-bnn && for x in "--conv_bpw 0.55 --conv_no_residual --shortcut pool --lr 1e-4 --name littlebit_conv_b0.55_1path_poolsc" "--conv_bpw 0.55 --conv_no_residual --shortcut pool --quant8 stem fc --lr 1e-4 --name littlebit_conv_b0.55_1path_poolsc_q8" "--binary w --ratio 0.8 --shortcut pool --lr 1e-4 --name w_r0.8_lbrecipe_poolsc" "--conv_bpw 0.55 --conv_no_residual --lr 1e-4 --seed 1 --name littlebit_conv_b0.55_1path_s1" "--conv_bpw 0.55 --conv_no_residual --lr 1e-4 --seed 2 --name littlebit_conv_b0.55_1path_s2"; do n=${x##* }; eval "CUDA_VISIBLE_DEVICES=1 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 10 --optimizer adam --weight_decay 0 --epochs 100 --wandb --wandb_group baselines_100ep $x --save runs/$n.pt"; done
 ```
+
+## kernel_full flattening, 0.2x and 0.8x (CIFAR-100, 200 epochs, full precision)
+
+The conv weight is flattened to cout x 9·cin (3x3 conv, then 1x1 conv) instead of the default 3·cout x 3·cin
+(`kernel_split`). SVD init from `runs/fp_1x.pt`, SGD, logged to wandb (group `kernel_full`). The script is
+`scripts/run_kfull.sh RATIO GPU [fp|wa]`. One command per GPU, each in its own terminal.
+
+At the same ratio `kernel_full` has more parameters than `kernel_split`, so compare `params` and `bops` too.
+
+Terminal 1, GPU 0 (0.2x): compare with `fp_r0.2_init` (final 74.98)
+
+```
+cd /scratch/likhit/lowrank-bnn && bash scripts/run_kfull.sh 0.2 1
+```
+
+Terminal 2, GPU 1 (0.8x): compare with `fp_r0.8_init` (final 74.75)
+
+```
+cd /scratch/likhit/lowrank-bnn && bash scripts/run_kfull.sh 0.8 2
+```
+
+For the binary version (weights + activations, KD, Adam), add `wa` at the end of either command.
