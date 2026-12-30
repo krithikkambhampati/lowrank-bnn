@@ -1,4 +1,5 @@
 runs/
+!runs/results.jsonl
 data/
 *.pt
 __pycache__/
