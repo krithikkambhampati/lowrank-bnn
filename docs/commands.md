@@ -131,3 +131,50 @@ Terminal 2, GPU 1 (run 2):
 ```
 cd /scratch/likhit/lowrank-bnn && CUDA_VISIBLE_DEVICES=1 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 0 --optimizer adam --lr 1e-4 --weight_decay 0 --epochs 100 --conv_bpw 1.0 --name littlebit_conv_b1.0_inter0 --save runs/littlebit_conv_b1.0_inter0.pt --wandb --wandb_group littlebit_conv
 ```
+
+## LittleBit on the 3x3 convs, seeds 1 and 2 at 1.0 bits (CIFAR-100, 100 epochs)
+
+Same settings as the seed 0 runs (two paths 76.64, one path 76.62), so each version ends up with 3 seeds. All runs start
+from the same baseline checkpoint. One command per GPU, each in its own terminal (two runs back to back).
+
+Terminal 1, GPU 0 (two paths, about 80 minutes):
+
+```
+cd /scratch/likhit/lowrank-bnn && for s in 1 2; do CUDA_VISIBLE_DEVICES=0 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 10 --optimizer adam --lr 1e-4 --weight_decay 0 --epochs 100 --conv_bpw 1.0 --seed $s --name littlebit_conv_b1.0_s$s --save runs/littlebit_conv_b1.0_s$s.pt --wandb --wandb_group littlebit_conv; done
+```
+
+Terminal 2, GPU 1 (one path, about 70 minutes):
+
+```
+cd /scratch/likhit/lowrank-bnn && for s in 1 2; do CUDA_VISIBLE_DEVICES=1 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 10 --optimizer adam --lr 1e-4 --weight_decay 0 --epochs 100 --conv_bpw 1.0 --conv_no_residual --seed $s --name littlebit_conv_b1.0_1path_s$s --save runs/littlebit_conv_b1.0_1path_s$s.pt --wandb --wandb_group littlebit_conv; done
+```
+
+## Baselines with the LittleBit recipe (CIFAR-100, 100 epochs, about 3 hours per GPU)
+
+Weights only, activations stay real. Same recipe for every run: start from `runs/fp_1x.pt`, KL + 10 x feature loss, Adam.
+The most important runs come first, so the command can be stopped early.
+
+Terminal 1, GPU 0: plain BNN and BNN + SVD without scaling
+
+1. BNN, 1.0 bits, lr 1e-4: compare with LittleBit at 1.0 bits (77.01 two paths, 76.88 one path, 3 seeds)
+2. BNN + SVD 0.8x, 0.57 bits, lr 1e-4: compare with LittleBit at 0.55 bits
+3. Run 1 with lr 1e-3
+4. Run 2 with lr 1e-3
+5. Run 1 with seed 1
+6. Run 1 with seed 2
+
+```
+cd /scratch/likhit/lowrank-bnn && for x in "--binary w --lr 1e-4 --name w_1x_lbrecipe" "--binary w --ratio 0.8 --lr 1e-4 --name w_r0.8_lbrecipe" "--binary w --lr 1e-3 --name w_1x_lbrecipe_lr1e-3" "--binary w --ratio 0.8 --lr 1e-3 --name w_r0.8_lbrecipe_lr1e-3" "--binary w --lr 1e-4 --seed 1 --name w_1x_lbrecipe_s1" "--binary w --lr 1e-4 --seed 2 --name w_1x_lbrecipe_s2"; do n=${x##* }; eval "CUDA_VISIBLE_DEVICES=0 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 10 --optimizer adam --weight_decay 0 --epochs 100 --wandb --wandb_group baselines_100ep $x --save runs/$n.pt"; done
+```
+
+Terminal 2, GPU 1: smaller LittleBit models (0.55 bits, one path) and seeds
+
+1. Pool shortcuts instead of 1x1 convs, 1.00 MB
+2. Pool shortcuts + 8-bit stem and fc, 0.84 MB: compare with w_r0.8_init_kd_all4 (76.11, 0.87 MB)
+3. BNN + SVD 0.8x + pool shortcuts, 1.03 MB: compare with run 1
+4. LittleBit 0.55 bits, seed 1 (seed 0: 76.14)
+5. LittleBit 0.55 bits, seed 2
+
+```
+cd /scratch/likhit/lowrank-bnn && for x in "--conv_bpw 0.55 --conv_no_residual --shortcut pool --lr 1e-4 --name littlebit_conv_b0.55_1path_poolsc" "--conv_bpw 0.55 --conv_no_residual --shortcut pool --quant8 stem fc --lr 1e-4 --name littlebit_conv_b0.55_1path_poolsc_q8" "--binary w --ratio 0.8 --shortcut pool --lr 1e-4 --name w_r0.8_lbrecipe_poolsc" "--conv_bpw 0.55 --conv_no_residual --lr 1e-4 --seed 1 --name littlebit_conv_b0.55_1path_s1" "--conv_bpw 0.55 --conv_no_residual --lr 1e-4 --seed 2 --name littlebit_conv_b0.55_1path_s2"; do n=${x##* }; eval "CUDA_VISIBLE_DEVICES=1 .venv/bin/python train.py --dataset cifar100 --amp --init_from runs/fp_1x.pt --teacher runs/fp_1x.pt --kd_alpha 1 --kd_temp 1 --kd_inter 10 --optimizer adam --weight_decay 0 --epochs 100 --wandb --wandb_group baselines_100ep $x --save runs/$n.pt"; done
+```
